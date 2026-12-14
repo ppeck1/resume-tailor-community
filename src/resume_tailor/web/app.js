@@ -200,6 +200,9 @@ function rowButton(title, detail, active, onClick, tone = "") {
 }
 
 function renderJob() {
+  const recent = byId("recent-releases-box");
+  recent.hidden = Boolean(state.practice);
+  if (recent.open && !recent.hidden) loadRecentReleases();
   const { draft, job } = state;
   const hasPosting = Boolean(draft.posting.text);
   byId("job-title").textContent = draft.posting.title || "Tailor to a job";
@@ -240,6 +243,33 @@ function renderJob() {
     }, linked ? "linked" : !item.kind || item.kind === "hard_gate" ? "warning" : ""));
   }
   renderTerm(rows.find(item => item.id === activeTerm));
+}
+
+async function loadRecentReleases() {
+  const list = byId("recent-releases");
+  list.replaceChildren(node("p", "Checking saved downloads…", "muted"));
+  try {
+    const {releases} = await request("/api/recent-releases");
+    if (!releases.length) {
+      list.replaceChildren(node("p", "Your verified downloads will appear here after you approve a résumé."));
+      return;
+    }
+    list.replaceChildren();
+    for (const release of releases) {
+      const item = node("article", undefined, "stack");
+      const date = new Date(release.approved_at).toLocaleDateString();
+      item.append(node("h3", [release.title, release.employer].join(" · ")),
+        node("p", "Approved " + date, "muted"));
+      const links = node("div", undefined, "actions wrap");
+      for (const [format, name] of [["pdf", "PDF"], ["docx", "Word"], ["txt", "text"]]) {
+        if (release.formats.includes(format)) links.append(link("Download " + name, filePath("release", release.id, format)));
+      }
+      item.append(links);
+      list.append(item);
+    }
+  } catch (error) {
+    list.replaceChildren(node("p", error.message));
+  }
 }
 
 function renderTerm(term) {
@@ -484,40 +514,53 @@ function gateForm(term) {
     ["approved_credential", "Education or license record"], ["reviewer_assessment", "Assessment of a stated condition"],
   ];
   const basis = newSelect(methods, answer.basis || (term.credential_kind ? "approved_credential" : "candidate_attestation"));
-  const branch = newSelect([["", "Choose an alternative"], ...term.alternatives.map(item => [item.id, item.quote])],
+  const branch = newSelect([["", "Choose an alternative"], ...term.alternatives.map(item =>
+    [item.id, item.quote + (item.kind === "manual_compound" ? " (manual review)" : "")])],
                            answer.alternative_id || "");
-  const branchLabel = label("Posting alternative", branch);
+  const branchLabel = label("Which option in the posting do you meet?", branch);
   branchLabel.hidden = !term.alternatives.length;
   const reference = newSelect([["", "Choose a record"]], "");
   const referenceLabel = label("Supporting record", reference);
   const reason = node("input");
+  const manual = node("p", "This option needs manual review. Choose “I’m not sure” to keep the question open.", "notice warning");
   reason.value = answer.rationale || "";
   reason.maxLength = 400;
   reason.placeholder = "What supports your answer?";
   const update = () => {
     const current = reference.value || answer.reference || state.draft.links[term.id] || "";
     const isMet = outcome.value === "met";
+    const chosen = isMet ? term.alternatives.find(item => item.id === branch.value) : null;
+    const manualRoute = chosen?.kind === "manual_compound";
     if (outcome.value === "not_applicable") basis.value = "reviewer_assessment";
+    if (chosen?.kind === "education") basis.value = "approved_credential";
+    if (chosen?.kind === "experience") basis.value = "approved_evidence";
     const choices = basis.value === "approved_evidence"
       ? state.draft.facts.map(fact => [fact.id, state.fact_text[fact.id]])
       : basis.value === "approved_credential"
-        ? state.draft.credentials.filter(item => !term.credential_kind || item.kind === term.credential_kind)
+        ? state.draft.credentials.filter(item => {
+          const kind = chosen?.kind === "education" ? "education" : term.credential_kind;
+          return !kind || item.kind === kind;
+        })
           .map(item => [item.id, item.text]) : [];
     reference.replaceChildren(...newSelect([["", "Choose a record"], ...choices], current).children);
     reference.value = choices.some(([id]) => id === current) ? current : "";
-    referenceLabel.hidden = !isMet || !["approved_credential", "approved_evidence"].includes(basis.value);
+    referenceLabel.hidden = !isMet || manualRoute || !["approved_credential", "approved_evidence"].includes(basis.value);
     reference.required = !referenceLabel.hidden;
     branchLabel.hidden = !isMet || !term.alternatives.length;
     branch.required = !branchLabel.hidden;
-    basis.disabled = !isMet;
+    basis.disabled = !isMet || Boolean(term.alternatives.length);
+    branch.setCustomValidity(manualRoute ? manual.textContent : "");
+    manual.hidden = !manualRoute;
     reason.required = isMet || outcome.value === "not_applicable";
   };
   basis.addEventListener("change", update);
+  branch.addEventListener("change", update);
   outcome.addEventListener("change", update);
   update();
   const submit = node("button", "Save answer", "secondary");
   submit.type = "submit";
-  form.append(label("Your answer", outcome), label("How do you know?", basis), referenceLabel, branchLabel, label("Why?", reason), submit);
+  form.append(label("Your answer", outcome), branchLabel, manual, label("How do you know?", basis), referenceLabel,
+    label("Why?", reason), submit);
   form.addEventListener("submit", event => {
     event.preventDefault();
     save(draft => {
@@ -913,6 +956,7 @@ function renderDownloads(left, right, review) {
   const downloads = node("div", undefined, "actions");
   downloads.append(link("Download PDF", filePath("release", review.id, "pdf"), "primary"));
   left.append(downloads);
+  if (!review.formats.includes("docx")) return;
   right.append(node("h2", "Other file formats"),
     node("p", "Use Word if the employer asks for a Word file.", "muted"));
   const alternatives = node("div", undefined, "actions");
@@ -925,6 +969,7 @@ function renderReview() {
   const {draft, job, review} = state;
   byId("review-subtitle").textContent = [draft.posting.title, draft.posting.employer].filter(Boolean).join(" · ");
   byId("page-limit").value = String(draft.page_limit);
+  byId("export-mode").value = draft.export_mode;
   renderLayout(draft);
   renderStyle(draft);
   renderAlignment(draft, job);
@@ -937,18 +982,20 @@ function renderReview() {
     return;
   }
   if (review?.state === "preview") {
+    const includesWord = review.formats.includes("docx");
     left.append(node("h2", "Exact résumé preview"));
     left.append(node("p", "Review these copies. Use the final downloads after approval.", "muted"));
     const paths = node("div", undefined, "actions");
     const pdf = filePath("preview", review.id, "pdf");
-    paths.append(link("Open PDF preview", pdf), link("Open Word preview", filePath("preview", review.id, "docx")));
+    paths.append(link("Open PDF preview", pdf));
+    if (includesWord) paths.append(link("Open Word preview", filePath("preview", review.id, "docx")));
     const preview = node("iframe");
     preview.title = "Exact PDF preview";
     preview.src = pdf;
     left.append(paths, preview);
-    right.append(node("h2", "Check the Word page count"),
-      node("p", "The PDF has " + review.pdf_pages + (review.pdf_pages === 1 ? " page." : " pages.")),
-      node("p", "Open the Word preview in Microsoft Word. Find the total at the bottom of the window. If it says “Page 1 of 2,” choose 2 pages below."));
+    right.append(node("h2", includesWord ? "Check the Word page count" : "Check the PDF"),
+      node("p", "The PDF has " + review.pdf_pages + (review.pdf_pages === 1 ? " page." : " pages.")));
+    if (includesWord) right.append(node("p", "Open the Word preview in Microsoft Word. Find the total at the bottom of the window. If it says “Page 1 of 2,” choose 2 pages below."));
     reviewList("Job requirements you left out", review.required_gaps, right);
     reviewList("Nice-to-haves you left out", review.preferred_gaps, right);
     const form = node("form");
@@ -956,17 +1003,17 @@ function renderReview() {
     if (review.required_gaps.length) { gap.required = true; form.append(gapLabel); }
     const pages = newSelect([["", "Choose the total shown in Word"], ["1", "1 page"], ["2", "2 pages"],
       ["3", "3 or more pages"]], "", true);
-    form.append(label("Pages shown in Word", pages));
+    if (includesWord) form.append(label("Pages shown in Word", pages));
     const [layoutLabel, layout] = toggleGroup("I checked the words, links, and layout in this preview.");
     layout.required = true;
-    const submit = node("button", "Approve and make download files", "primary");
+    const submit = node("button", includesWord ? "Approve and make download files" : "Approve and make PDF", "primary");
     submit.type = "submit";
     const over = node("p", "Word shows more pages than your limit. Shorten the résumé and check a fresh preview.", "notice warning");
     over.setAttribute("role", "status");
     const trim = node("button", "Shorten résumé", "primary");
     trim.type = "submit";
     form.append(over, layoutLabel, submit, trim);
-    const needsTrim = () => Number(pages.value) > draft.page_limit;
+    const needsTrim = () => includesWord && Number(pages.value) > draft.page_limit;
     const syncWordCount = () => {
       const tooLong = needsTrim();
       over.hidden = trim.hidden = !tooLong;
@@ -984,8 +1031,8 @@ function renderReview() {
       }
       perform(() => request("/api/release", {
         version: state.version, preview_sha256: review.preview_sha256, approved_layout: layout.checked,
-        acknowledged_gaps: gap.checked, word_pages: Number(pages.value),
-      }), "PDF and Word exports verified.", "Verifying the final export…");
+        acknowledged_gaps: gap.checked, word_pages: includesWord ? Number(pages.value) : null,
+      }), includesWord ? "PDF and Word exports verified." : "PDF verified.", "Verifying the final export…");
     });
     right.append(form);
     return;
@@ -1029,7 +1076,7 @@ function renderReview() {
       reviewed_evidence: reviewedEvidence.checked, reviewed_eligibility: reviewedEligibility.checked,
     }), "", "Preparing the exact preview…").then(saved => {
       if (saved) showFeedback(state.review?.state === "too_long" ? "Shorten the selection or adjust the page limit below."
-        : "Preview generated. Inspect both files before approving the export.");
+        : "Preview generated. Inspect the files you chose before approving the export.");
     });
   });
   right.append(form);
@@ -1350,6 +1397,13 @@ credentialForm.addEventListener("submit", event => {
 byId("page-limit").addEventListener("change", event => {
   const value = Number(event.target.value);
   save(draft => { draft.page_limit = value; }, "Page limit saved.");
+});
+byId("export-mode").addEventListener("change", event => {
+  const value = event.target.value;
+  save(draft => { draft.export_mode = value; }, "File format saved. Make a preview for this format.");
+});
+byId("recent-releases-box").addEventListener("toggle", event => {
+  if (event.target.open && state && !state.practice) loadRecentReleases();
 });
 
 function fillPostingForm() {

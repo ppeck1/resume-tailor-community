@@ -141,6 +141,10 @@ class LocalHandler(BaseHTTPRequestHandler):
                 with self.server.operation:
                     response = self.workspace(practice).state()
                 self.json(HTTPStatus.OK, response)
+            elif path == "/api/recent-releases":
+                with self.server.operation:
+                    response = self.workspace(practice).recent_releases()
+                self.json(HTTPStatus.OK, {"releases": response})
             elif path == "/history-backup.json":
                 with self.server.operation:
                     payload = canonical_json_bytes(self.workspace(practice).history_backup())
@@ -151,7 +155,7 @@ class LocalHandler(BaseHTTPRequestHandler):
                 with self.server.operation:
                     workspace = self.workspace(practice)
                     payload = workspace.file(stage, identifier, format_)
-                    name = workspace.attachment_name(stage, format_)
+                    name = workspace.attachment_name(stage, identifier, format_)
                 mode = "inline" if stage == "preview" and format_ == "pdf" else "attachment"
                 disposition = f'{mode}; filename="{name}"'
                 self.send(HTTPStatus.OK, payload, MIME[format_], disposition=disposition)

@@ -30,6 +30,7 @@ from .review_draft import ReviewSelection
 
 LocalText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=400)]
 FORMATS = ("pdf", "docx", "txt")
+DEFAULT_EXPORT_MODE = "pdf_word"
 
 
 class Posting(Contract):
@@ -163,6 +164,7 @@ class Draft(Contract):
     selected_credentials: tuple[Id, ...] = Field(default=(), max_length=40)
     gates: dict[Id, GateAnswer] = Field(default_factory=dict, max_length=120)
     page_limit: Literal[1, 2] = 1
+    export_mode: Literal["pdf", "pdf_word"] = DEFAULT_EXPORT_MODE
     section_order: tuple[str, ...] = DEFAULT_SECTION_ORDER
     style: ResumeStyle = DEFAULT_RESUME_STYLE
 
@@ -175,6 +177,8 @@ class Draft(Contract):
             omit.add("section_order")
         if self.style == DEFAULT_RESUME_STYLE:
             omit.add("style")
+        if self.export_mode == DEFAULT_EXPORT_MODE:
+            omit.add("export_mode")
         return digest(encoded(self.model_dump(mode="json", exclude=omit)))
 
     @model_validator(mode="after")
@@ -213,7 +217,7 @@ class ReleaseConfirmation(Contract):
     preview_sha256: Line
     approved_layout: Literal[True]
     acknowledged_gaps: bool = False
-    word_pages: Literal[1, 2]
+    word_pages: Literal[1, 2] | None = None
 
 
 class WordFitUpdate(Contract):
@@ -486,10 +490,18 @@ class Workspace:
         active = json.loads(record.read_bytes())
         if active["version"] != draft.version:
             return None
-        identifier = active["id"]
-        if valid_run_id(identifier):
-            return ReviewRun(self.root / "runs" / identifier / "builds" / identifier)
-        raise ValueError("The local review record has an invalid ID.")
+        return self.load_run(active["id"])
+
+    def load_run(self, identifier: str) -> ReviewRun:
+        if not valid_run_id(identifier):
+            raise ValueError("The local review record has an invalid ID.")
+        anchor = self.root / "runs" / identifier / "builds" / identifier
+        if anchor.resolve() != anchor:
+            raise ValueError("The local review folder moved outside its expected path.")
+        run = ReviewRun(anchor)
+        if not run.target.resolve().is_relative_to(anchor):
+            raise ValueError("The local release folder moved outside its review.")
+        return run
 
     def state(self) -> dict:
         draft = self.draft()
@@ -502,8 +514,50 @@ class Workspace:
             "font_choices": installed_fonts(),
         }
 
-    def attachment_name(self, stage: str, format_: str) -> str:
-        return download_name(self.draft().posting, stage, format_, practice=self.practice)
+    def attachment_name(self, stage: str, identifier: str, format_: str) -> str:
+        profile = self.load_run(identifier).profile
+        posting = Posting(title=profile.title, employer=profile.employer)
+        return download_name(posting, stage, format_, practice=self.practice)
+
+    def release_state(self, run: ReviewRun) -> dict:
+        status = verified_status(run.target)
+        result = {"id": run.build.name, "state": status["state"]}
+        if status["state"] == "released":
+            formats = load(Request, run.target / "request.json").formats
+            posting = Posting(title=run.profile.title, employer=run.profile.employer)
+            result.update(formats=formats, pdf_name=download_name(posting, "release", "pdf", practice=self.practice))
+        return result
+
+    def recent_releases(self) -> list[dict]:
+        if self.practice:
+            return []
+        manifests = []
+        for anchor in (self.root / "runs").glob("*/builds/*"):
+            identifier = anchor.name
+            if not valid_run_id(identifier) or anchor.parents[1].name != identifier:
+                continue
+            for manifest in anchor.glob("operator-review/runs/*/release/build-manifest.json"):
+                try:
+                    manifests.append((manifest.stat().st_mtime_ns, identifier, manifest))
+                except OSError:
+                    continue
+        releases = []
+        for _, identifier, manifest in sorted(manifests, reverse=True):
+            try:
+                run = self.load_run(identifier)
+                if manifest != run.target / "release" / "build-manifest.json":
+                    continue
+                verified = self.release_state(run)
+                if verified["state"] != "released":
+                    continue
+                approval = json.loads(manifest.read_bytes())["final_approval"]
+                releases.append({**verified, "title": run.profile.title, "employer": run.profile.employer,
+                                 "approved_at": approval["approved_at"]})
+            except (KeyError, ValueError, OSError):
+                continue
+            if len(releases) == 10:
+                break
+        return releases
 
     def review_state(self, draft: Draft) -> dict | None:
         try:
@@ -511,9 +565,7 @@ class Workspace:
             if not run:
                 return None
             if (run.target / "release").is_dir():
-                status = verified_status(run.target)["state"]
-                return {"id": run.build.name, "state": status,
-                        "pdf_name": download_name(draft.posting, "release", "pdf", practice=self.practice)}
+                return self.release_state(run)
             folder = run.target / "preview"
             if not folder.is_dir():
                 fit = run.folder / "page-fit.json"
@@ -527,12 +579,13 @@ class Workspace:
             result = {
                 "id": run.build.name, "state": "preview",
                 "preview_sha256": preview_sha,
+                "formats": run.request.formats,
                 "required_gaps": [labels[key] for key in sorted(set(final.required_gaps + final.required_omissions))],
                 "preferred_gaps": [labels[key] for key in final.preferred_omissions],
                 "pdf_pages": json.loads((folder / "validation-report.json").read_bytes())["pdf_pages"],
             }
             word_fit = run.folder / "word-fit.json"
-            if word_fit.is_file():
+            if "docx" in run.request.formats and word_fit.is_file():
                 observation = json.loads(word_fit.read_bytes())
                 pages = observation["pages"]
                 if observation["preview_sha256"] == preview_sha and pages in {2, 3} and pages > draft.page_limit:
@@ -569,7 +622,8 @@ class Workspace:
             write_json(base / name, value)
         anchor = create_build(
             base / "builds", base / "candidate.json", base / "identity.json", base / "posting.txt",
-            profile.title, profile.employer, Request(formats=FORMATS, page_limit=draft.page_limit),
+            profile.title, profile.employer,
+            Request(formats=("pdf",) if draft.export_mode == "pdf" else FORMATS, page_limit=draft.page_limit),
             build_id=identifier,
         )
         prepare_review(anchor, profile_path=base / "profile.json", selection_path=base / "selection.json",
@@ -623,6 +677,10 @@ class Workspace:
                 return self.state()
         if state["state"] != "preview" or decision.preview_sha256 != state.get("preview_sha256"):
             raise ValueError("The preview changed. Review the current files before exporting.")
+        if "docx" in run.request.formats and decision.word_pages is None:
+            raise ValueError("Check the Word preview and report its page count before exporting.")
+        if "docx" not in run.request.formats and decision.word_pages is not None:
+            raise ValueError("This preview is PDF only. Approve it without a Word page count.")
         final = load(FinalCoverage, run.target / "preview" / "final-coverage.json")
         gaps = sorted(set(final.required_gaps + final.required_omissions))
         if gaps and not decision.acknowledged_gaps:
@@ -637,6 +695,8 @@ class Workspace:
         if (not run or not state or state["state"] not in {"preview", "word_too_long"}
                 or state["preview_sha256"] != update.preview_sha256):
             raise ValueError("The preview changed. Open the current Word preview and check again.")
+        if "docx" not in run.request.formats:
+            raise ValueError("This preview is PDF only.")
         if update.pages is not None and update.pages <= draft.page_limit:
             raise ValueError("The reported Word page count is within this résumé's limit.")
         _save(run.folder / "word-fit.json", {"preview_sha256": update.preview_sha256, "pages": update.pages})
@@ -645,11 +705,18 @@ class Workspace:
     def file(self, stage: str, identifier: str, format_: str) -> bytes:
         if stage not in {"preview", "release"} or format_ not in FORMATS or not valid_run_id(identifier):
             raise FileNotFoundError
-        draft = self.draft()
-        run = self.active_run(draft)
-        state = self.review_state(draft)
-        expected = {"preview", "word_too_long"} if stage == "preview" else {"released"}
-        if not run or run.build.name != identifier or not state or state["state"] not in expected:
+        if stage == "preview":
+            draft = self.draft()
+            run = self.active_run(draft)
+            state = self.review_state(draft)
+            if not run or run.build.name != identifier or not state or state["state"] not in {"preview", "word_too_long"}:
+                raise FileNotFoundError
+        else:
+            run = self.load_run(identifier)
+            state = self.release_state(run)
+            if state["state"] != "released":
+                raise FileNotFoundError
+        if format_ not in state["formats"]:
             raise FileNotFoundError
         directory = run.target / "preview" if stage == "preview" else run.target / "release" / "application"
         path = (directory / f"resume.{format_}").resolve(strict=True)

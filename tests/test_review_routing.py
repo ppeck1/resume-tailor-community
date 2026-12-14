@@ -194,3 +194,13 @@ def test_guarded_release_accepts_fictional_experience_route_with_no_degree(tmp_p
     resume = (released / "application" / "resume.txt").read_text(encoding="utf-8")
     assert "Built audit dashboards" in resume
     assert "Bachelor" not in resume
+
+
+def test_mixed_credential_options_stay_visible_without_guessing_proof():
+    quote = "Associates RN, RHIA/RHIT, or Bachelor's degree with experience in coding - Required"
+    routes = education_alternatives(quote, 7)
+    assert [route.quote for route in routes] == [
+        "Associates RN", "RHIA/RHIT", "Bachelor's degree with experience in coding - Required",
+    ]
+    assert all(route.kind == "manual_compound" for route in routes)
+    assert all(quote[route.start - 7:route.end - 7] == route.quote for route in routes)

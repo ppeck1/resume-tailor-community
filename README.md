@@ -20,7 +20,7 @@ Try the full practice application in the app before adding your own information.
 
 ## Open the app
 
-The current Windows download is **0.5.0**. The walkthrough below shows the **0.6.0** release candidate. To try 0.6.0 now, [build the Windows executable](#build-the-windows-executable).
+The current Windows download is **0.5.0**. The walkthrough below covers the newer **0.6.0** release candidate. To try the latest workflow, run from source using the steps below or [build the Windows executable](#build-the-windows-executable).
 
 On 64-bit Windows, download **ResumeTailor.exe** and double-click it. The app opens in your browser. Keep the Resume Tailor window open while you work. The executable includes Python and the document tools. [Download ResumeTailor.exe](https://github.com/ppeck1/resume-tailor-community/releases/latest/download/ResumeTailor.exe)
 
@@ -32,13 +32,13 @@ If you prefer to run from source, install Python 3.11 or newer, download the pro
 
 1. On **Job posting**, select **Try the practice application**. It opens another tab with a fictional job, career history, and project.
 2. Link the Excel requirement to the inventory bullet. In **Career history**, choose whether to include the example project. In **Review & export**, answer the schedule question as Morgan and check the facts.
-3. Make a preview. Open the Word copy and check its page count. Approve the exact preview and download the files. The downloads begin with `practice-resume` and contain fictional details.
+3. Under **Files to download**, choose **PDF only** for the shortest path. Select **Make a preview**, inspect the PDF, and select **Approve and make PDF**. The download is `practice-resume.pdf` and contains fictional details. To try both formats, choose **PDF and Word** and check the Word page count before approving.
 
 Use **Back to my workspace** to return to your own work. Practice has its own folder and its own reset button.
 
 ## Walkthrough with a real job listing
 
-This 0.6.0 simulation follows the remote **RN Clinical Documentation Informaticist** opening at Northern Arizona Healthcare, requisition 2026-23405. The screenshots use a short summary of the posting and career facts from the public portfolio. Phone, street address, and private records were removed before capture. Paste the full employer posting for your own application. [Employer posting](https://careers-nahealth.icims.com/jobs/23405/rn-clinical-documentation-informaticist---remote-%28see-full-posting-for-eligible-states%29/job?in_iframe=1) · [Public portfolio](https://ppeck.me/)
+This 0.6.0 simulation follows the remote **RN Clinical Documentation Informaticist** opening at Northern Arizona Healthcare, requisition 2026-23405. The screenshots show the original review simulation using a short summary of the posting and publicly available career facts. Phone, street address, and private records were removed before capture. Paste the full employer posting for your own application and follow the steps below for the current controls. [Employer posting](https://careers-nahealth.icims.com/jobs/23405/rn-clinical-documentation-informaticist---remote-%28see-full-posting-for-eligible-states%29/job?in_iframe=1) · [Public portfolio](https://ppeck.me/)
 
 ### 1. Set up your history
 
@@ -62,7 +62,7 @@ Select **Check alignment** to see which items have linked bullets included. The 
 
 ### 4. Preview and download after approval
 
-Once you have reviewed the requirements and recorded your own answers, select **Make a preview**. Check the text, order, and links in the PDF and the page count in the Word preview. After you approve that exact version, use **Download PDF** under **PDF ready to upload**. The Northern Arizona Healthcare simulation stopped at private review. The [fictional download example](#review-the-exact-draft-and-download) shows the final screen.
+Once you have reviewed the requirements and recorded your own answers, choose **PDF only** or **PDF and Word** and select **Make a preview**. Check the text, order, and links. If you chose Word, open its preview and report the page count. After you approve that exact version, use **Download PDF** under **PDF ready to upload**. The Northern Arizona Healthcare simulation stopped at private review. The [fictional download example](#review-the-exact-draft-and-download) shows the final screen.
 
 ## Use your own posting
 
@@ -72,7 +72,7 @@ Paste the full posting or drop a text file, fill in the employer and role, and s
 
 ![Fictional job showing the keyword bank, an eligibility question, and an Excel requirement linked to an inventory-reporting bullet](docs/images/job-keyword-bank.png)
 
-For your next listing, use **Start a new application** on the Job posting page. It clears the old posting, links, and answers. You can start with no résumé items selected or keep the same bullets, education, and licenses. Your career history stays saved. Save any finished downloads you need before switching. Prior exports stay in the app's local run folders and the browser shows the current application.
+For your next listing, use **Start a new application** on the Job posting page. It clears the old posting, links, and answers. You can keep your selected bullets, education, and licenses. Your career history stays saved. Open **Recent downloads** to retrieve up to 10 verified résumés by employer and job title.
 
 ### Build your career history
 
@@ -94,13 +94,19 @@ Use **Career history → Add a project** for work you want to show separately fr
 
 ## Review the exact draft and download
 
-Answer the must-meet questions and check the job requirements and work history. Select **Make a preview**. Check the PDF, then open the Word preview in Microsoft Word and read the total in the status bar at the bottom. If it says “Page 1 of 2,” choose **2 pages** in Resume Tailor. If Word is over the limit, select **Shorten résumé**, then review a new preview. [Where to find the page count in Word](https://support.microsoft.com/en-us/accessibility/word/use-a-screen-reader-to-explore-and-navigate-word)
+1. Answer the must-meet questions and check the selected work history. If the posting offers alternatives, select the exact option you meet and attach the matching education record or career bullet. Options marked **manual review** need clarification. Choose **I’m not sure** to leave the question open.
+2. Under **Files to download**, choose **PDF only** or **PDF and Word**. Select **Make a preview** and check the wording, links, and layout in the selected files. Changing the format requires a fresh preview and approval.
+3. For **PDF only**, confirm the layout and select **Approve and make PDF**. For **PDF and Word**, open the Word copy in Microsoft Word and enter the total shown in the status bar. If it says “Page 1 of 2,” choose **2 pages**. If Word is over the limit, select **Shorten résumé** and review a fresh preview. [Where to find the page count in Word](https://support.microsoft.com/en-us/accessibility/word/use-a-screen-reader-to-explore-and-navigate-word)
 
 ![Fictional PDF preview next to the Word page count and exact-layout confirmation](docs/images/review-preview.png)
 
 When the screen says **PDF ready to upload**, use **Download PDF**. Look for `Employer-Role-Resume.pdf` in your browser's downloads. Files with `-Preview` in the name are the review copies. Use the Word download if the employer asks for a DOCX. The practice application adds `practice-` to the filenames.
 
 ![Final screen showing the named PDF ready to upload, with Word and text downloads in a separate panel](docs/images/verified-downloads.png)
+
+On **Job posting**, open **Recent downloads** to retrieve a finished résumé after starting another application. The app checks each release again before listing it or serving the file. It shows the formats you originally approved. Drafts and releases that fail verification stay out of the list.
+
+![Recent downloads showing a fictional PDF-only release after starting a new application](docs/images/recent-downloads.png)
 
 ### If the résumé is too long
 
@@ -126,7 +132,7 @@ In the same panel, choose a font and set separate colors for headings and body t
 
 ## Where your information goes
 
-Open **Your information** to see the folder the app uses. The usual Windows location is `%LOCALAPPDATA%\Resume Tailor`. It holds your timeline, one active application, job postings, answers, and a record of previews and exports. Changing the posting clears the old job-specific links and answers. It keeps your history available for the next application.
+Open **Your information** to see the folder the app uses. The usual Windows location is `%LOCALAPPDATA%\Resume Tailor`. It holds your timeline, one active application, job postings, answers, and a record of previews and exports. Changing the posting clears the active job-specific links and answers. Previous verified exports remain available locally under **Recent downloads**.
 
 The app reads the posting and makes the résumé on your computer. It sends nothing to an employer or an AI service. When you download a PDF or Word file, your browser saves a copy. You decide where to send that file.
 

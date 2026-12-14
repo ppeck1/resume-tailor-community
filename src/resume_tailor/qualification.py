@@ -7,7 +7,7 @@ import re
 # isn't an alternative eligibility route.
 DEGREE_LEAD = re.compile(
     r"^(?:education:\s*)?(?:requires?\s+|must (?:have|hold|possess)\s+)?(?:an?\s+)?"
-    r"(?:bachelor(?:['’]s)?|master(?:['’]s)?|associate(?:['’]s)?|degree|"
+    r"(?:bachelor(?:['’]s)?|master(?:['’]s)?|associate(?:['’]?s)?|degree|"
     r"as in nursing|bs in nursing|adn|bsn|doctorate|doctoral degree)\b", re.I,
 )
 EXPERIENCE_LEAD = re.compile(
@@ -16,6 +16,8 @@ EXPERIENCE_LEAD = re.compile(
     r"|(?:any |an? )?combination\b|experience\b)", re.I,
 )
 EXPERIENCE = re.compile(r"\bexperience\b", re.I)
+COMPOUND = re.compile(r"\b(?:and|and/or|must also|provided that)\b|;", re.I)
+CREDENTIAL_ACRONYM = re.compile(r"(?:[A-Z]{3,6})(?:\s*/\s*[A-Z]{3,6})*")
 OR = re.compile(r"(?<!/)\bor\b(?!/)", re.I)
 PREFIX = re.compile(r"^(?:education:\s*)?(?:requires?\s+|must (?:have|hold|possess)\s+)?(?:an?\s+)?", re.I)
 SUFFIX = re.compile(r"\s+(?:is required|required|accepted)\s*[.]?$", re.I)
@@ -59,16 +61,24 @@ def education_alternatives(text: str, offset: int = 0) -> tuple[Branch, ...]:
     mark = ors[0]
     left = text[:mark.start()].rstrip(" \t,;:")
     right = text[mark.end():].lstrip()
-    if not EXPERIENCE_LEAD.match(right) or not EXPERIENCE.search(right):
+    right_is_degree = bool(DEGREE_LEAD.match(right))
+    if not right_is_degree and not (EXPERIENCE_LEAD.match(right) and EXPERIENCE.search(right)):
         return ()
-    # A branch with more than one proof obligation needs an explicit manual review.
-    left_complex = bool(EXPERIENCE.search(left) or re.search(r"\b(?:and|and/or)\b|;", left, re.I))
-    right_complex = bool(re.search(r"\b(?:combination|and|and/or|must also|provided that)\b|;", right, re.I))
+    left_routes = [(left, 0)]
+    if right_is_degree and not re.search(r"[()\[\]]", left):
+        items = [(item.group().strip(), item.start() + len(item.group()) - len(item.group().lstrip()))
+                 for item in re.finditer(r"[^,]+", left)]
+        if all(DEGREE_LEAD.match(part) or CREDENTIAL_ACRONYM.fullmatch(part) for part, _ in items):
+            left_routes = items
+    routes = [(*item, "education") for item in left_routes]
+    routes.append((right, len(text) - len(right), "education" if right_is_degree else "experience"))
     branches = []
-    for kind, part, start in (
-        ("manual_compound" if left_complex else "education", left, 0),
-        ("manual_compound" if right_complex else "experience", right, len(text) - len(right)),
-    ):
+    for part, start, kind in routes:
+        # Compound routes and credential types we cannot verify stay visible for manual review.
+        if (COMPOUND.search(part) or (kind == "experience" and re.search(r"\bcombination\b", part, re.I))
+                or (kind == "education" and (not DEGREE_LEAD.match(part) or EXPERIENCE.search(part)
+                    or "," in part or re.match(r"^(?:an?\s+)?associate(?:['’]?s)?\s+RN\b", part, re.I)))):
+            kind = "manual_compound"
         proof = SUFFIX.sub("", PREFIX.sub("", part)).strip(" .")
         # ID ties to the exact group and branch, not only a reusable index.
         tag = sha256(f"{offset}\n{text}\n{start}\n{kind}".encode()).hexdigest()[:16]

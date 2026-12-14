@@ -96,8 +96,7 @@ def test_browser_workspace_exact_preview_and_export(tmp_path):
     assert restarted.save(version, updated)["review"] is None
     with pytest.raises(ValueError, match="workspace changed"):
         restarted.publish(decision)
-    with pytest.raises(FileNotFoundError):
-        restarted.file("release", identifier, "pdf")
+    assert restarted.file("release", identifier, "pdf") == preview_pdf
 
 
 def test_download_names_distinguish_review_copies_and_practice():
@@ -106,6 +105,91 @@ def test_download_names_distinguish_review_copies_and_practice():
     assert download_name(posting, "preview", "docx", practice=False) == "Orquidea-Health-RN-Clinical-Review-Resume-Preview.docx"
     assert download_name(posting, "release", "pdf", practice=True) == "practice-resume.pdf"
     assert download_name(Posting(employer="??", title="..."), "release", "pdf", practice=False) == "Application-Resume.pdf"
+
+
+@pytest.mark.skipif(
+    not default_font().is_file() or not all(find_spec(name) for name in ("docx", "pypdf", "reportlab")),
+    reason="document export dependencies or Windows Arial unavailable",
+)
+def test_alternative_credential_pdf_only_and_verified_download_history(tmp_path):
+    workspace = Workspace(tmp_path)
+    sample(workspace)
+    prior = workspace.draft()
+    posting = prior.posting.model_copy(update={"text": (
+        "Fictional Orchid Cooperative is seeking an operations coordinator for its supply team.\n\n"
+        "Required qualifications:\n- Prepare weekly inventory reports in Excel.\n"
+        "- Bachelor's degree in health information management or an associate degree in nursing is required."
+    )})
+    draft = Draft.model_validate({**prior.model_dump(), "posting": posting,
+        "credentials": [{"id": "adn", "kind": "education", "text": "Associate Degree in Nursing (ADN)"}],
+        "selected_credentials": ["adn"],
+    })
+    saved = workspace.save(prior.version, draft)
+    required, gate = saved["job"]["terms"]
+    bachelor, associate = gate["alternatives"]
+    assert gate["kind"] == "hard_gate"
+    assert [bachelor["kind"], associate["kind"]] == ["education", "education"]
+    assert all(posting.normalized()[route["start"]:route["end"]] == route["quote"]
+               for route in (bachelor, associate))
+    answer = {"outcome": "met", "basis": "approved_credential", "reference": "adn",
+              "rationale": "I reviewed the fictional degree.", "alternative_id": bachelor["id"]}
+    draft = Draft.model_validate({**workspace.draft().model_dump(),
+        "links": {required["id"]: "reports"}, "gates": {gate["id"]: answer},
+    })
+    workspace.save(saved["version"], draft)
+    review = ReviewConfirmation(version=draft.version, reviewed_job=True, reviewed_evidence=True,
+                                reviewed_eligibility=True)
+    with pytest.raises(ValueError, match="does not match"):
+        workspace.make_preview(review)
+    draft = Draft.model_validate({**draft.model_dump(),
+        "gates": {gate["id"]: {**answer, "alternative_id": associate["id"]}},
+    })
+    workspace.save(review.version, draft)
+    both = workspace.make_preview(review.model_copy(update={"version": draft.version}))["review"]
+    with pytest.raises(ValueError, match="Word preview"):
+        workspace.publish(ReleaseConfirmation(version=draft.version, preview_sha256=both["preview_sha256"],
+                                              approved_layout=True))
+
+    pdf_draft = draft.model_copy(update={"export_mode": "pdf"})
+    assert workspace.save(draft.version, pdf_draft)["review"] is None
+    pdf_preview = workspace.make_preview(review.model_copy(update={"version": pdf_draft.version}))["review"]
+    assert pdf_preview["preview_sha256"] != both["preview_sha256"]
+    assert pdf_preview["formats"] == ("pdf",)
+    assert pdf_preview["pdf_pages"] == 1
+    assert workspace.recent_releases() == []
+    preview_pdf = workspace.file("preview", pdf_preview["id"], "pdf")
+    with pytest.raises(FileNotFoundError):
+        workspace.file("preview", pdf_preview["id"], "docx")
+    with pytest.raises(FileNotFoundError):
+        workspace.file("release", pdf_preview["id"], "pdf")
+    decision = ReleaseConfirmation(version=pdf_draft.version, preview_sha256=both["preview_sha256"],
+                                   approved_layout=True)
+    with pytest.raises(ValueError, match="preview changed"):
+        workspace.publish(decision)
+    workspace = Workspace(tmp_path)
+    decision = decision.model_copy(update={"preview_sha256": pdf_preview["preview_sha256"]})
+    with pytest.raises(ValueError, match="without a Word page count"):
+        workspace.publish(decision.model_copy(update={"word_pages": 1}))
+    assert workspace.publish(decision)["review"]["formats"] == ("pdf",)
+
+    run = workspace.active_run(pdf_draft)
+    identifier = run.build.name
+    pdf = workspace.file("release", identifier, "pdf")
+    assert pdf == preview_pdf
+    next_state = workspace.start_application(pdf_draft.version)
+    assert not next_state["draft"]["posting"]["text"]
+    assert next_state["review"] is None
+    recent, = workspace.recent_releases()
+    assert (recent["id"], recent["employer"], recent["formats"]) == (identifier, "Orchid Cooperative", ("pdf",))
+    assert workspace.attachment_name("release", identifier, "pdf") == "Orchid-Cooperative-Operations-Coordinator-Resume.pdf"
+    assert workspace.file("release", identifier, "pdf") == pdf
+    with pytest.raises(FileNotFoundError):
+        workspace.file("release", identifier, "docx")
+    assert Workspace(tmp_path / "practice", practice=True).recent_releases() == []
+    (run.target / "release/application/resume.pdf").write_bytes(b"Outside PDF")
+    assert workspace.recent_releases() == []
+    with pytest.raises(FileNotFoundError):
+        workspace.file("release", identifier, "pdf")
 
 
 def test_eligibility_block_and_posting_edits(tmp_path):
@@ -169,7 +253,7 @@ def test_layout_order_survives_release_and_layout_changes_need_a_new_preview(tmp
     sample(workspace)
     original = workspace.draft()
     assert original.version == digest(encoded(original.model_dump(
-        mode="json", exclude={"section_order", "projects", "portfolio", "application_id", "style"},
+        mode="json", exclude={"section_order", "projects", "portfolio", "application_id", "style", "export_mode"},
     )))
     backup = workspace.history_backup()
     assert [role.title for role in backup.roles] == ["Inventory Assistant"]
@@ -353,8 +437,7 @@ def test_page_fit_recovers_after_restart_and_releases_links_in_the_approved_orde
     path = restarted.active_run(shorter).target / "release/application/resume.pdf"
     restarted.start_application(shorter.version)
     assert path.read_bytes() == pdf_file
-    with pytest.raises(FileNotFoundError):
-        restarted.file("release", identifier, "pdf")
+    assert restarted.file("release", identifier, "pdf") == pdf_file
 
 
 def test_assistant_proposals_require_review_and_cannot_answer_a_gate(tmp_path):

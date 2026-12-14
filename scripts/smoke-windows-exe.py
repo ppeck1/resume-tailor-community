@@ -89,6 +89,22 @@ def check_application(address: str) -> None:
     final_header, final_pdf = document("release", identifier, "pdf")
     assert final_header == f'attachment; filename="{final["pdf_name"]}"'
     assert final_pdf == pdf and document("release", identifier, "docx")[1] == word
+    draft["export_mode"] = "pdf"
+    version = post("/api/draft", {"version": version, "draft": draft})["version"]
+    pdf_review = post("/api/preview", {"version": version, "reviewed_job": True, "reviewed_evidence": True,
+                                      "reviewed_eligibility": True})["review"]
+    assert pdf_review["formats"] == ["pdf"] and pdf_review["id"] != identifier
+    pdf_release = post("/api/release", {"version": version, "preview_sha256": pdf_review["preview_sha256"],
+                                        "approved_layout": True, "acknowledged_gaps": True})["review"]
+    assert pdf_release["state"] == "released" and pdf_release["formats"] == ["pdf"]
+    pdf_only = document("release", pdf_release["id"], "pdf")
+    assert pdf_only[1].startswith(b"%PDF")
+    assert not post("/api/new-application", {"version": version})["draft"]["posting"]["text"]
+    recent = get("/api/recent-releases")["releases"]
+    assert [item["id"] for item in recent] == [pdf_release["id"], identifier]
+    assert document("release", pdf_release["id"], "pdf") == pdf_only
+    assert document("release", identifier, "docx")[1] == word
+    assert get("/practice/api/recent-releases")["releases"] == []
     assert get("/practice/api/state") == practice
 
 
@@ -114,7 +130,7 @@ def main() -> None:
                     subprocess.run([str(system / "System32" / "taskkill.exe"), "/PID", str(process.pid), "/T", "/F"],
                                    capture_output=True, timeout=10, check=False)
                     process.wait(timeout=10)
-    print("Standalone Windows app passed the fictional workflow, including Word recovery and named PDF and Word releases.")
+    print("Standalone Windows app passed Word recovery, PDF-only approval, and verified download history.")
 
 
 if __name__ == "__main__":

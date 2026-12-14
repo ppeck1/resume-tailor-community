@@ -29,7 +29,7 @@
       <ol>
         <li>Open the Excel requirement. Link the saved inventory bullet and include it in the résumé.</li>
         <li>In Career history, open the practice project and try including its bullet.</li>
-        <li>In Review &amp; export, answer the schedule question as Morgan. Review the preview, check its page count in Word, and download the fictional files.</li>
+        <li>In Review &amp; export, answer the schedule question as Morgan. Choose your file format, inspect the preview, and download the fictional files. If you choose Word, check its page count before approving.</li>
       </ol>
     </aside>
     <section data-view="job" aria-labelledby="job-title">
@@ -41,6 +41,11 @@
           <button type="button" class="secondary" id="open-review">Review résumé</button>
         </div>
       </header>
+      <details class="panel" id="recent-releases-box" hidden>
+        <summary>Recent downloads</summary>
+        <p class="hint">Up to 10 recent verified résumés saved on this computer.</p>
+        <div id="recent-releases" class="stack" aria-live="polite"></div>
+      </details>
       <details class="panel" id="new-application-box" hidden>
         <summary id="new-application-title">Start a new application</summary>
         <form id="new-application-form">
@@ -173,7 +178,10 @@
     <section data-view="review" aria-labelledby="review-title" hidden>
       <header class="page-head">
         <div><h1 id="review-title">Review &amp; export</h1><p id="review-subtitle"></p></div>
-        <label class="inline-field">Page limit<select id="page-limit"><option value="1">1 page</option><option value="2">2 pages</option></select></label>
+        <div class="actions wrap">
+          <label class="inline-field">Files to download<select id="export-mode"><option value="pdf">PDF only</option><option value="pdf_word">PDF and Word</option></select></label>
+          <label class="inline-field">Page limit<select id="page-limit"><option value="1">1 page</option><option value="2">2 pages</option></select></label>
+        </div>
       </header>
       <details id="alignment-box" class="panel" hidden>
         <summary id="alignment-summary">Job alignment</summary>
@@ -196,7 +204,7 @@
             <label>Headings and links<input type="color" name="heading_color" value="#245760"></label>
             <label>Body text<input type="color" name="body_color" value="#26343e"></label>
           </div>
-          <p class="hint">Choose dark colors for white paper. Check the PDF and Word preview after saving.</p>
+          <p class="hint">Choose dark colors for white paper. Check your selected preview after saving.</p>
           <div class="actions wrap">
             <button type="submit" class="secondary">Save appearance</button>
             <button type="button" class="quiet" id="style-default">Restore default appearance</button>
