@@ -293,8 +293,12 @@ The Windows workflow tests the CLI and release review, document exports, rejecti
 .\scripts\build-windows.ps1
 ```
 
-The build writes `dist/ResumeTailor.exe` and `dist/THIRD-PARTY-NOTICES.txt`. The executable is built with [PyInstaller](https://pyinstaller.org/en/stable/usage.html).
+The build writes `dist/ResumeTailor.exe`, `dist/LICENSE.txt`, and `dist/THIRD-PARTY-NOTICES.txt`. The executable is built with [PyInstaller](https://pyinstaller.org/en/stable/usage.html).
 
 If another version is running, build into a different folder with `-DistPath outputs/0.6.0`. To exercise the packaged app in an isolated fictional workspace, run `python scripts/smoke-windows-exe.py dist/ResumeTailor.exe`.
 
 See [Changes](CHANGELOG.md) for what is in each version.
+
+## License
+
+Resume Tailor uses the [MIT License](LICENSE). Bundled components use their own licenses, listed in `THIRD-PARTY-NOTICES.txt` with the Windows download.

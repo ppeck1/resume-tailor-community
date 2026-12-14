@@ -7,7 +7,7 @@ import sys
 
 PACKAGES = (
     "annotated-types", "charset-normalizer", "lxml", "pillow", "pydantic",
-    "pydantic-core", "pypdf", "python-docx", "reportlab", "typing-extensions",
+    "pydantic-core", "pyinstaller", "pypdf", "python-docx", "reportlab", "typing-extensions",
 )
 
 

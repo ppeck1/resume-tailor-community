@@ -22,8 +22,9 @@ try {
 
     & $Python (Join-Path $PSScriptRoot "third_party_notices.py") (Join-Path $dist "THIRD-PARTY-NOTICES.txt")
     if ($LASTEXITCODE -ne 0) { throw "Could not collect the third-party notices." }
+    Copy-Item -LiteralPath (Join-Path $root "LICENSE") -Destination (Join-Path $dist "LICENSE.txt")
 
-    Get-Item -LiteralPath (Join-Path $dist "ResumeTailor.exe"), (Join-Path $dist "THIRD-PARTY-NOTICES.txt") |
+    Get-Item -LiteralPath (Join-Path $dist "ResumeTailor.exe"), (Join-Path $dist "LICENSE.txt"), (Join-Path $dist "THIRD-PARTY-NOTICES.txt") |
         Select-Object Name, Length
 } finally {
     Pop-Location
