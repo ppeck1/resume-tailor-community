@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "name": "Morgan Example",
+  "contacts": ["morgan@example.test", "Example City, OH"],
+  "roles": [
+    {
+      "title": "Inventory Assistant",
+      "organization": "Harbor Supply",
+      "start": "2023-06",
+      "end": null,
+      "evidence": [
+        {
+          "action": "Prepared weekly inventory reports",
+          "tool": "Excel",
+          "result": "helping managers identify stock discrepancies"
+        },
+        {
+          "action": "Updated receiving records for incoming shipments",
+          "tool": "",
+          "result": ""
+        }
+      ]
+    },
+    {
+      "title": "Customer Support Lead",
+      "organization": "Juniper Market",
+      "start": "2020",
+      "end": "2023-05",
+      "evidence": [
+        {
+          "action": "Coordinated the daily support queue",
+          "tool": "Zendesk"
+        }
+      ]
+    }
+  ],
+  "credentials": [
+    {
+      "kind": "education",
+      "text": "Associate Degree in Business, Fictional Community College"
+    }
+  ]
+}

@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from .contracts import Contract, Line
 from .operator_review import _local_review_lock
-from .workspace import Draft, ReleaseConfirmation, ReviewConfirmation, Workspace
+from .workspace import Draft, HistoryImport, ReleaseConfirmation, ReviewConfirmation, Workspace
 
 
 class SaveRequest(Contract):
@@ -24,10 +24,16 @@ class SaveRequest(Contract):
     draft: Draft
 
 
+class ImportRequest(Contract):
+    version: Line
+    profile: HistoryImport
+
+
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/styles.css": ("styles.css", "text/css; charset=utf-8"),
+    "/history-template.json": ("history-template.json", "application/json; charset=utf-8"),
 }
 MIME = {
     "pdf": "application/pdf",
@@ -90,7 +96,9 @@ class LocalHandler(BaseHTTPRequestHandler):
                 payload = files("resume_tailor").joinpath("web", filename).read_bytes()
                 if filename == "index.html":
                     payload = payload.replace(b"LOCAL_SESSION_TOKEN", self.server.token.encode())
-                self.send(HTTPStatus.OK, payload, content_type)
+                disposition = ('attachment; filename="history-template.json"'
+                               if filename == "history-template.json" else None)
+                self.send(HTTPStatus.OK, payload, content_type, disposition=disposition)
             elif path == "/api/state":
                 with self.server.operation:
                     response = self.server.workspace.state()
@@ -114,7 +122,10 @@ class LocalHandler(BaseHTTPRequestHandler):
             self.json(HTTPStatus.FORBIDDEN, {"error": "Open this action in the local Resume Tailor window."})
             return
         path = urlsplit(self.path).path
-        models = {"/api/draft": SaveRequest, "/api/preview": ReviewConfirmation, "/api/release": ReleaseConfirmation}
+        models = {
+            "/api/draft": SaveRequest, "/api/history/import": ImportRequest,
+            "/api/preview": ReviewConfirmation, "/api/release": ReleaseConfirmation,
+        }
         model = models.get(path)
         if not model:
             self.json(HTTPStatus.NOT_FOUND, {"error": "That action was not found."})
@@ -128,6 +139,8 @@ class LocalHandler(BaseHTTPRequestHandler):
                 workspace = self.server.workspace
                 if path == "/api/draft":
                     result = workspace.save(request.version, request.draft)
+                elif path == "/api/history/import":
+                    result = workspace.import_history(request.version, request.profile)
                 elif path == "/api/preview":
                     result = workspace.make_preview(request)
                 else:

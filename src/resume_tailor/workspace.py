@@ -46,12 +46,15 @@ class ManualRequirement(Contract):
     kind: Kind
 
 
-class CareerRole(Contract):
-    id: Id
+class RoleDetails(Contract):
     title: Line
     organization: Line
     start: Line
     end: Line | None
+
+
+class CareerRole(RoleDetails):
+    id: Id
 
     def record(self, locator: str) -> Role:
         return Role(id=self.id, official_title=self.title, organization=self.organization,
@@ -63,9 +66,7 @@ class CareerRole(Contract):
         return self
 
 
-class CareerFact(Contract):
-    id: Id
-    role_id: Id
+class EvidenceDetails(Contract):
     action: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=170)]
     tool: Annotated[str, StringConstraints(strip_whitespace=True, max_length=75)] = ""
     result: Annotated[str, StringConstraints(strip_whitespace=True, max_length=125)] = ""
@@ -79,10 +80,30 @@ class CareerFact(Contract):
         return main + "."
 
 
-class CareerCredential(Contract):
+class CareerFact(EvidenceDetails):
     id: Id
+    role_id: Id
+
+
+class CredentialDetails(Contract):
     kind: Literal["education", "licensure"]
     text: Line
+
+
+class CareerCredential(CredentialDetails):
+    id: Id
+
+
+class ImportedRole(RoleDetails):
+    evidence: tuple[EvidenceDetails, ...] = Field(default=(), max_length=400)
+
+
+class HistoryImport(Contract):
+    schema_version: Literal[1]
+    name: Line
+    contacts: tuple[Line, ...] = Field(default=(), max_length=6)
+    roles: tuple[ImportedRole, ...] = Field(default=(), max_length=100)
+    credentials: tuple[CredentialDetails, ...] = Field(default=(), max_length=40)
 
 
 class GateAnswer(Contract):
@@ -143,6 +164,42 @@ class ReleaseConfirmation(Contract):
     approved_layout: Literal[True]
     acknowledged_gaps: bool = False
     word_pages: Literal[1, 2]
+
+
+def merge_history(draft: Draft, incoming: HistoryImport) -> Draft:
+    if draft.name and " ".join(draft.name.casefold().split()) != " ".join(incoming.name.casefold().split()):
+        raise ValueError("This file has a different name. Open a separate workspace to import another person's history.")
+    contacts = tuple(dict.fromkeys((*draft.contacts, *incoming.contacts)))
+    if len(contacts) > 6:
+        raise ValueError("The combined profile has more than six contact lines. Review them before importing.")
+
+    roles = {(role.title, role.organization, role.start, role.end): role for role in draft.roles}
+    facts = {(fact.role_id, fact.action, fact.tool, fact.result) for fact in draft.facts}
+    credentials = {(item.kind, item.text) for item in draft.credentials}
+    added_roles, added_facts, added_credentials = [], [], []
+    for entry in incoming.roles:
+        key = (entry.title, entry.organization, entry.start, entry.end)
+        role = roles.get(key)
+        if not role:
+            role = CareerRole(id=uuid4().hex, **entry.model_dump(exclude={"evidence"}))
+            roles[key] = role
+            added_roles.append(role)
+        for entry_fact in entry.evidence:
+            fact = CareerFact(id=uuid4().hex, role_id=role.id, **entry_fact.model_dump())
+            key_fact = (role.id, fact.action, fact.tool, fact.result)
+            if key_fact not in facts:
+                facts.add(key_fact)
+                added_facts.append(fact)
+    for entry in incoming.credentials:
+        key = (entry.kind, entry.text)
+        if key not in credentials:
+            credentials.add(key)
+            added_credentials.append(CareerCredential(id=uuid4().hex, **entry.model_dump()))
+    return Draft.model_validate({
+        **draft.model_dump(), "name": draft.name or incoming.name, "contacts": contacts,
+        "roles": (*draft.roles, *added_roles), "facts": (*draft.facts, *added_facts),
+        "credentials": (*draft.credentials, *added_credentials),
+    })
 
 
 def job_profile(draft: Draft) -> tuple[JobProfile, dict, list[dict]]:
@@ -287,6 +344,10 @@ class Workspace:
     def draft(self) -> Draft:
         path = self.root / "draft.json"
         return load(Draft, path) if path.is_file() else Draft()
+
+    def import_history(self, version: str, profile: HistoryImport) -> dict:
+        draft = self.require_version(version)
+        return self.save(version, merge_history(draft, profile))
 
     def save(self, version: str, updated: Draft) -> dict:
         current = self.require_version(version)

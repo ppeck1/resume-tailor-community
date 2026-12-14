@@ -46,6 +46,7 @@ strong { font-weight: 650; }
 .section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); gap: clamp(12px, 3vw, 28px); align-items: start; margin-top: 22px; }
 .history-split { grid-template-columns: minmax(0, .65fr) minmax(0, 1.35fr); margin-bottom: 22px; }
+.history-import { margin-top: 12px; }
 .review-split { grid-template-columns: minmax(0, 1.35fr) minmax(0, .85fr); }
 .panel { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
 details.panel > summary { cursor: pointer; color: var(--green); font-weight: 650; }

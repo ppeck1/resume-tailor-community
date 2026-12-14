@@ -80,6 +80,18 @@
           <button class="secondary" type="submit">Save contact details</button>
         </form>
       </details>
+      <details class="panel history-import" id="history-import-box">
+        <summary>Import career history from JSON</summary>
+        <form id="history-import-form">
+          <p class="hint">Add roles, evidence, and credentials to this profile. Review imported facts before using them in a résumé.</p>
+          <div class="actions">
+            <a class="secondary" href="/history-template.json" download>Download JSON template</a>
+            <label class="secondary file-button">Choose a JSON file<input id="history-file" type="file" accept=".json,application/json"></label>
+          </div>
+          <label>Profile JSON<textarea name="profile" required rows="6" placeholder="Paste your completed JSON template here."></textarea></label>
+          <button class="primary" type="submit">Import history</button>
+        </form>
+      </details>
       <div class="split history-split">
         <section aria-labelledby="timeline-title">
           <h2 id="timeline-title">Work timeline</h2>

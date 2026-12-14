@@ -5,6 +5,7 @@ Resume Tailor turns a job posting and your own career evidence into a targeted r
 Try the sample posting in the app, or use the command-line practice run for a fully fictional walkthrough from intake to verified export.
 
 - [Open the app](#open-the-app)
+- [Bulk import your history](#bulk-import-your-history)
 - [Try the command-line practice run](#try-the-practice-run)
 - [Use your own information](#use-your-own-information)
 - [How it works](#how-it-works)
@@ -14,11 +15,40 @@ Try the sample posting in the app, or use the command-line practice run for a fu
 
 On Windows, install Python 3.11 or newer. From GitHub choose **Code → Download ZIP**, extract it, and double-click **Start Resume Tailor.cmd**. First launch installs the app and its document dependencies. Keep the launcher window open while you work. You can also run `resume-tailor` from an installed Python environment.
 
-1. **Job workspace.** Paste the full posting or drop a UTF-8 text file, fill in the employer and role, and select **Find keywords**. Try **Use a sample posting** to explore with fictional details. Compare each term with its exact posting text. Classify passages that need review, and add any requirement the parser missed.
-2. **Career history.** Save your name and contact lines, then add roles and what you did. You can enter a year or month if that is all you know. The tool and result are optional. Add education or licenses when relevant. Back in the keyword bank, select an existing bullet or choose **Add experience** to write and link a new one. Select what belongs in this résumé.
-3. **Review & export.** Resolve eligibility questions with the appropriate proof and confirm the posting and career facts. Generate the exact preview. Inspect the PDF and open the Word preview in Word to check its page count. Confirm any required gaps and approve that version. Download the verified PDF and DOCX when the review completes.
+### Paste a posting and link evidence
+
+Paste the full posting or drop a UTF-8 text file, fill in the employer and role, and select **Find keywords**. Select **Use a sample posting** to explore with fictional details. Open a keyword to see its exact wording, classify unclear passages, and link the experience that supports it.
+
+![Fictional job showing the keyword bank, an eligibility question, and an Excel requirement linked to an inventory-reporting bullet](docs/images/job-keyword-bank.png)
+
+### Build your career history
+
+Save your name and contact lines, then add roles and what you did. Use a year or month when that is all you know. The tool and result are optional. Add education or licenses when relevant, or import multiple records together. Select the bullets that belong in this résumé.
+
+![Fictional timeline with the current role first, two evidence bullets, and the JSON import menu](docs/images/career-history.png)
+
+### Review the exact draft and download
+
+Resolve eligibility questions and confirm the posting and career facts. Generate the exact preview. Inspect the PDF and open the Word preview in Word to check its page count. Acknowledge any required gaps and approve that version.
+
+![Fictional PDF preview next to the Word page count and exact-layout confirmation](docs/images/review-preview.png)
+
+After verification, use the **Download PDF** or **Download Word** button.
+
+![Verified export screen showing the PDF, Word, and text download buttons](docs/images/verified-downloads.png)
 
 The app saves the reusable timeline and one active application under `%LOCALAPPDATA%\Resume Tailor`. Changing the posting starts a fresh set of job-specific links and decisions. Previous review files stay in the local data folder. The app has no employer submission step. For a separate practice workspace, use `resume-tailor --workspace private/practice`.
+
+## Bulk import your history
+
+In **Career history → Import career history from JSON**, select **Download JSON template**. Replace the fictional values, then choose your completed file or paste its contents and select **Import history**. [View the example template](src/resume_tailor/web/history-template.json)
+
+- Keep `"schema_version": 1`. Set `name` to the same name used in this workspace and include up to six résumé contact lines.
+- Add one object per job in `roles`. Use `YYYY`, `YYYY-MM`, or `YYYY-MM-DD` dates. Set `end` to `null` only for a current role.
+- Put each bullet under the relevant role's `evidence` list. Supply the action and add a tool or result when the source supports it.
+- In `credentials`, use `education` or `licensure` and give the display wording you want. Leave license numbers out of the display text.
+
+Identical roles, bullets, contact lines, and credentials are reused on repeated imports. Imported evidence appears in your timeline for review. You choose which facts to link or include for each job. If you use an assistant to format the JSON, ask it to preserve the facts and flag missing dates for your review.
 
 ## Try the practice run
 

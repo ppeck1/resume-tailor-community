@@ -21,7 +21,7 @@ resume-tailor = "resume_tailor.desktop:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-resume_tailor = ["web/*.html", "web/*.css", "web/*.js"]
+resume_tailor = ["web/*.html", "web/*.css", "web/*.js", "web/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

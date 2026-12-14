@@ -1,4 +1,5 @@
 import http.client
+from importlib.resources import files
 from importlib.util import find_spec
 import json
 from threading import Thread
@@ -8,7 +9,7 @@ from pydantic import ValidationError
 
 from resume_tailor.desktop import LocalServer
 from resume_tailor.pipeline import default_font
-from resume_tailor.workspace import Draft, ReleaseConfirmation, ReviewConfirmation, Workspace
+from resume_tailor.workspace import Draft, HistoryImport, ReleaseConfirmation, ReviewConfirmation, Workspace
 
 
 POSTING = """Fictional Orchid Cooperative is seeking an operations coordinator for its supply team.
@@ -101,6 +102,37 @@ def test_eligibility_block_and_posting_edits(tmp_path):
     assert state["draft"]["selected"] == ["reports"]
 
 
+def test_bulk_history_merge_leaves_application_and_selection_intact(tmp_path):
+    workspace = Workspace(tmp_path)
+    initial = sample(workspace)
+    template = files("resume_tailor").joinpath("web", "history-template.json").read_bytes()
+    profile = HistoryImport.model_validate_json(template)
+    result = workspace.import_history(initial["version"], profile)
+    draft = result["draft"]
+    assert [role["title"] for role in draft["roles"]] == ["Inventory Assistant", "Inventory Assistant", "Customer Support Lead"]
+    for field in ("posting", "links", "selected", "gates", "selected_credentials"):
+        assert draft[field] == initial["draft"][field]
+    assert len(draft["facts"]) == 4 and len(draft["credentials"]) == 1
+    assert workspace.import_history(result["version"], profile) == result
+    with pytest.raises(ValueError, match="different name"):
+        workspace.import_history(result["version"], profile.model_copy(update={"name": "Other Example"}))
+    assert workspace.state() == result
+
+
+def test_invalid_bulk_history_is_all_or_nothing(tmp_path):
+    workspace = Workspace(tmp_path)
+    profile = HistoryImport(
+        schema_version=1, name="Fictional Applicant",
+        roles=[
+            {"title": "Past Role", "organization": "Example", "start": "2020-03", "end": "2020-09"},
+            {"title": "Invalid Role", "organization": "Example", "start": "2021-03", "end": "2020"},
+        ],
+    )
+    with pytest.raises(ValidationError, match="earlier than start_date"):
+        workspace.import_history(Draft().version, profile)
+    assert not (tmp_path / "draft.json").exists()
+
+
 def test_local_http_session_checks(tmp_path):
     with LocalServer(Workspace(tmp_path)) as server:
         worker = Thread(target=server.serve_forever)
@@ -128,7 +160,19 @@ def test_local_http_session_checks(tmp_path):
             client.request("POST", "/api/draft", body=json.dumps(payload), headers=headers)
             response = client.getresponse()
             assert response.status == 200
-            assert json.loads(response.read())["draft"]["name"] == "Morgan Example"
+            saved = json.loads(response.read())
+            assert saved["draft"]["name"] == "Morgan Example"
+            client.request("GET", "/history-template.json")
+            response = client.getresponse()
+            assert response.status == 200 and "attachment" in response.getheader("Content-Disposition")
+            profile = json.loads(response.read())
+            client.request("POST", "/api/history/import",
+                           body=json.dumps({"version": saved["version"], "profile": profile}), headers=headers)
+            response = client.getresponse()
+            assert response.status == 200
+            imported = json.loads(response.read())
+            assert len(imported["draft"]["roles"]) == 2
+            assert not imported["draft"]["selected"]
         finally:
             client.close()
             server.shutdown()

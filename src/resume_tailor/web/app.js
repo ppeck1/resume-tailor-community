@@ -7,6 +7,7 @@ const roleForm = byId("role-form");
 const factForm = byId("fact-form");
 const identityForm = byId("identity-form");
 const credentialForm = byId("credential-form");
+const historyImportForm = byId("history-import-form");
 const categories = {
   required: "Required", preferred: "Preferred", responsibility: "Duty", hard_gate: "Eligibility",
 };
@@ -638,6 +639,42 @@ identityForm.addEventListener("submit", event => {
     draft.name = identityForm.elements.name.value.trim();
     draft.contacts = identityForm.elements.contacts.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   }, "Contact details saved.");
+});
+byId("history-file").addEventListener("change", async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  if (!file.name.toLowerCase().endsWith(".json") || file.size > 3500000) {
+    showFeedback("Choose a JSON file under 3.5 MB.", true);
+    return;
+  }
+  try {
+    historyImportForm.elements.profile.value = await file.text();
+    showFeedback("JSON loaded. Select Import history to add it to this workspace.");
+  } catch {
+    showFeedback("Could not read that JSON file.", true);
+  }
+});
+historyImportForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  let profile;
+  try {
+    profile = JSON.parse(historyImportForm.elements.profile.value.replace(/^\uFEFF/, ""));
+  } catch {
+    showFeedback("The file is not valid JSON. Check it against the template and try again.", true);
+    return;
+  }
+  const saved = await perform(() => request("/api/history/import", { version: state.version, profile }),
+                              "History imported. Review the facts before selecting them for a résumé.");
+  if (!saved) return;
+  historyImportForm.reset();
+  byId("history-import-box").open = false;
+  fillIdentityForm();
+  if (!activeRole) {
+    activeRole = sortedRoles(state.draft.roles)[0]?.id;
+    fillRoleForm();
+    fillFactForm();
+  }
+  renderHistory();
 });
 byId("new-role").addEventListener("click", () => {
   activeRole = activeFact = undefined;
