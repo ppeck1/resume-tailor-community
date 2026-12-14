@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "resume-tailor-local"
-version = "0.3.0"
+version = "0.4.0"
 requires-python = ">=3.11"
 dependencies = ["pydantic==2.10.3"]
 
@@ -12,6 +12,7 @@ dependencies = ["pydantic==2.10.3"]
 documents = ["python-docx==1.2.0", "reportlab==4.5.1", "pypdf==6.19.0"]
 
 dev = ["pytest>=8,<10"]
+windows-build = ["pyinstaller==6.22.3"]
 
 [project.scripts]
 resume-pipeline = "resume_tailor.cli:main"

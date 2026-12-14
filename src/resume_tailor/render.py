@@ -18,6 +18,7 @@ SEPARATOR = "  /  "
 PRIVATE_LABEL = "PRIVATE REVIEW DRAFT"
 CREDENTIAL_HEADINGS = {"licensure": "Licensure", "education": "Education"}
 WORK_HEADINGS = {"project": "Selected Projects", "community": "Community Work"}
+DEFAULT_SECTION_ORDER = ("licensure", "education", "experience")
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
 
@@ -61,15 +62,20 @@ class Row:
         return f"• {content}" if self.kind == "claim" else content
 
 
-def canonical_lines(content: ResumeContent) -> list[str]:
+def validate_section_order(order: tuple[str, ...]) -> tuple[str, ...]:
+    if len(order) != len(DEFAULT_SECTION_ORDER) or set(order) != set(DEFAULT_SECTION_ORDER):
+        raise ValueError("Put each résumé section in the layout exactly once.")
+    return order
+
+
+def canonical_lines(content: ResumeContent, *, section_order: tuple[str, ...] = DEFAULT_SECTION_ORDER) -> list[str]:
     """Keep archived plain-text serialization stable for existing release replay."""
     lines = [content.display_name, *content.contacts]
-    for kind, heading in CREDENTIAL_HEADINGS.items():
-        credentials = [item.text for item in content.credentials if item.kind == kind]
-        if credentials:
-            lines.extend([heading, *credentials])
-    for heading, entries in work_sections(content):
+    for kind, heading, entries in layout_sections(content, section_order):
         lines.append(heading)
+        if kind != "experience":
+            lines.extend(item.text for item in entries)
+            continue
         for entry in entries:
             role = entry.role
             if isinstance(role, WorkSample):
@@ -90,6 +96,17 @@ def work_sections(content: ResumeContent):
         heading = WORK_HEADINGS[role.kind] if isinstance(role, WorkSample) else "Experience"
         sections.setdefault(heading, []).append(entry)
     return sections.items()
+
+
+def layout_sections(content: ResumeContent, order: tuple[str, ...]):
+    for kind in validate_section_order(order):
+        if kind == "experience":
+            for heading, entries in work_sections(content):
+                yield kind, heading, entries
+        else:
+            credentials = [item for item in content.credentials if item.kind == kind]
+            if credentials:
+                yield kind, CREDENTIAL_HEADINGS[kind], credentials
 
 
 def _contact(text: str) -> Piece:
@@ -114,7 +131,8 @@ def _display_date(value: str | None) -> str:
     return f"{MONTHS[int(value[5:7]) - 1]} {value[:4]}"
 
 
-def presentation_rows(content: ResumeContent, *, private: bool = False) -> list[Row]:
+def presentation_rows(content: ResumeContent, *, private: bool = False,
+                      section_order: tuple[str, ...] = DEFAULT_SECTION_ORDER) -> list[Row]:
     """Prepare visible rows; never synthesize evidence or alter the underlying model."""
     def row(kind: str, text: str) -> Row:
         return Row(kind, (Piece(text),))
@@ -137,13 +155,11 @@ def presentation_rows(content: ResumeContent, *, private: bool = False) -> list[
                 parts.append(piece)
             rows.append(Row("contact", tuple(parts)))
 
-    for kind, heading in CREDENTIAL_HEADINGS.items():
-        credentials = [item.text for item in content.credentials if item.kind == kind]
-        if credentials:
-            rows.extend([row("section", heading), *(row("credential", text) for text in credentials)])
-
-    for heading, entries in work_sections(content):
+    for kind, heading, entries in layout_sections(content, section_order):
         rows.append(row("section", heading))
+        if kind != "experience":
+            rows.extend(row("credential", item.text) for item in entries)
+            continue
         for entry in entries:
             role = entry.role
             if isinstance(role, WorkSample):

@@ -13,9 +13,10 @@
   <aside class="sidebar">
     <div class="brand"><span aria-hidden="true">R</span> Resume Tailor</div>
     <nav aria-label="Workspace">
-      <button data-page="job" aria-current="page" type="button">Job workspace</button>
+      <button data-page="job" aria-current="page" type="button">Job posting</button>
       <button data-page="history" type="button">Career history</button>
       <button data-page="review" type="button">Review &amp; export</button>
+      <button data-page="privacy" type="button">Your information</button>
     </nav>
     <p class="local-note">Files are saved on this device.</p>
   </aside>
@@ -51,10 +52,10 @@
           <label class="keyword-filter">Find a word or phrase<input type="search" id="keyword-filter" placeholder="Example: Excel"></label>
           <div id="keyword-list" class="term-list"></div>
           <details class="manual-term">
-            <summary>Add a passage from the posting</summary>
+            <summary>Add something the posting asks for</summary>
             <form id="manual-term-form">
               <label>Exact words from the posting<input name="quote" maxlength="400" required></label>
-              <label>Category<select name="kind"><option value="required">Required</option><option value="preferred">Preferred</option><option value="responsibility">Duty</option><option value="hard_gate">Eligibility</option></select></label>
+              <label>Type<select name="kind"><option value="required">Required experience</option><option value="preferred">Nice to have</option><option value="responsibility">Job duty</option><option value="hard_gate">Must meet to apply</option></select></label>
               <button class="secondary" type="submit">Add to keyword bank</button>
             </form>
           </details>
@@ -110,7 +111,7 @@
             <div class="actions"><button class="primary" type="submit">Save role</button><button class="quiet" id="remove-role" type="button" hidden>Remove role</button></div>
           </form>
           <section id="role-evidence" class="panel" aria-labelledby="evidence-title" hidden>
-            <header class="section-head"><h2 id="evidence-title">Evidence bullets</h2><button id="new-fact" class="quiet" type="button">Add evidence</button></header>
+            <header class="section-head"><h2 id="evidence-title">Résumé bullets</h2><button id="new-fact" class="quiet" type="button">Add a bullet</button></header>
             <div id="fact-list"></div>
             <form id="fact-form">
               <p id="link-context" class="callout" hidden></p>
@@ -119,7 +120,7 @@
                 <label>Tool or process <span class="muted">· optional</span><input name="tool" maxlength="75" placeholder="Excel"></label>
                 <label>Result <span class="muted">· optional</span><input name="result" maxlength="125" placeholder="helping managers spot stock discrepancies"></label>
               </div>
-              <div class="actions"><button class="primary" type="submit" id="save-fact">Save evidence</button><button class="quiet" id="remove-fact" type="button" hidden>Remove evidence</button></div>
+              <div class="actions"><button class="primary" type="submit" id="save-fact">Save bullet</button><button class="quiet" id="remove-fact" type="button" hidden>Remove bullet</button></div>
             </form>
           </section>
         </div>
@@ -142,9 +143,44 @@
         <div><h1 id="review-title">Review &amp; export</h1><p id="review-subtitle"></p></div>
         <label class="inline-field">Page limit<select id="page-limit"><option value="1">1 page</option><option value="2">2 pages</option></select></label>
       </header>
+      <details id="layout-box" class="panel">
+        <summary>Change the résumé layout</summary>
+        <div class="stack">
+          <p class="hint">Drag sections into order, or use the up and down buttons. Your name and contact details stay at the top. All sections stay inside the margins.</p>
+          <div class="actions">
+            <button type="button" id="experience-first" class="secondary">Experience first</button>
+            <button type="button" id="licenses-first" class="secondary">Licenses first</button>
+          </div>
+          <ol id="section-order" class="section-order" aria-label="Résumé section order"></ol>
+        </div>
+      </details>
       <div class="split review-split">
         <section id="resume-view" class="panel resume-view" aria-label="Résumé preview"></section>
         <section id="review-controls" class="panel stack" aria-label="Review decisions"></section>
+      </div>
+    </section>
+
+    <section data-view="privacy" aria-labelledby="privacy-title" hidden>
+      <header class="page-head">
+        <div><h1 id="privacy-title">Your information</h1><p>Resume Tailor runs on this computer, in your browser.</p></div>
+      </header>
+      <div class="stack">
+        <section class="panel stack">
+          <h2>What gets saved</h2>
+          <p>The app saves your contact details, work history, job posting, and review answers in this folder. It also keeps copies of previews and finished files here.</p>
+          <p><code id="storage-folder"></code></p>
+        </section>
+        <section class="panel stack">
+          <h2>How it’s used</h2>
+          <p>The app reads your posting to find requirements and uses the work history you select to build the résumé. That work happens on your device. The app sends nothing to an AI service or employer.</p>
+          <p>You choose what to put in the résumé. The PDF and Word files can contain your contact details and career information. After you download a file, your browser saves it to the location you choose or its Downloads folder.</p>
+        </section>
+        <section class="panel stack">
+          <h2>Keep a copy of your history</h2>
+          <p>The backup includes your contact details, roles, résumé bullets, education, and licenses. You can bring it into another workspace using Import career history.</p>
+          <a class="secondary" id="history-backup" href="/history-backup.json" download>Download history backup</a>
+          <p class="hint" id="backup-hint" hidden>Save your name in Career history first.</p>
+        </section>
       </div>
     </section>
   </main>

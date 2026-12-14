@@ -20,6 +20,7 @@ from .pipeline import (
     assess, check_eligibility, create_build, digest, encoded, load, preview, release, write_json,
 )
 from .qualification import education_alternatives, federal_reasons
+from .render import DEFAULT_SECTION_ORDER, validate_section_order
 from .review_draft import ReviewSelection
 
 LocalText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=400)]
@@ -128,13 +129,17 @@ class Draft(Contract):
     selected_credentials: tuple[Id, ...] = Field(default=(), max_length=40)
     gates: dict[Id, GateAnswer] = Field(default_factory=dict, max_length=120)
     page_limit: Literal[1, 2] = 1
+    section_order: tuple[str, ...] = DEFAULT_SECTION_ORDER
 
     @property
     def version(self) -> str:
-        return digest(encoded(self))
+        # Default layouts share the exact version of pre-layout workspaces.
+        omit = {"section_order"} if self.section_order == DEFAULT_SECTION_ORDER else None
+        return digest(encoded(self.model_dump(mode="json", exclude=omit)))
 
     @model_validator(mode="after")
     def valid_references(self):
+        validate_section_order(self.section_order)
         roles = {role.id for role in self.roles}
         facts = {fact.id for fact in self.facts}
         credentials = {record.id for record in self.credentials}
@@ -349,6 +354,21 @@ class Workspace:
         draft = self.require_version(version)
         return self.save(version, merge_history(draft, profile))
 
+    def history_backup(self) -> HistoryImport:
+        draft = self.draft()
+        if not draft.name:
+            raise ValueError("Save your name in Career history before making a backup.")
+        by_role = defaultdict(list)
+        for item in draft.facts:
+            by_role[item.role_id].append(EvidenceDetails(action=item.action, tool=item.tool, result=item.result))
+        return HistoryImport(
+            schema_version=1, name=draft.name, contacts=draft.contacts,
+            roles=tuple(ImportedRole(title=role.title, organization=role.organization,
+                                     start=role.start, end=role.end, evidence=tuple(by_role[role.id]))
+                        for role in draft.roles),
+            credentials=tuple(CredentialDetails(kind=item.kind, text=item.text) for item in draft.credentials),
+        )
+
     def save(self, version: str, updated: Draft) -> dict:
         current = self.require_version(version)
         if current.posting != updated.posting:
@@ -382,6 +402,7 @@ class Workspace:
             "draft": draft.model_dump(mode="json"), "version": draft.version,
             "job": job_view(draft), "review": self.review_state(draft),
             "fact_text": {fact.id: fact.claim() for fact in draft.facts},
+            "storage_folder": str(self.root),
         }
 
     def review_state(self, draft: Draft) -> dict | None:
@@ -466,7 +487,7 @@ class Workspace:
             run.save("eligibility", actor, version=run.eligibility_scope(candidate, stamp),
                      review=gate_review.model_dump(mode="json"))
             preview(run.target, [], None, proof, included_evidence_ids=run.selection.evidence_ids,
-                    selected_credential_ids=run.selection.credential_ids)
+                    selected_credential_ids=run.selection.credential_ids, section_order=draft.section_order)
         return self.state()
 
     def publish(self, decision: ReleaseConfirmation) -> dict:

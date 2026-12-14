@@ -23,7 +23,10 @@ from .eligibility import checked_gates
 from .intake import analyze, findings
 from .qualification import federal_reasons
 from .registry import freeze_registry, verify_registry
-from .render import TEMPLATE_VERSION, canonical_lines, presentation_rows, verify_docx, verify_pdf, write_docx, write_pdf
+from .render import (
+    DEFAULT_SECTION_ORDER, TEMPLATE_VERSION, canonical_lines, presentation_rows,
+    verify_docx, verify_pdf, write_docx, write_pdf,
+)
 
 POLICY_VERSION = "private_sector_general@0.2"
 EMPLOYMENT_ORDER = "current_then_end_date"
@@ -464,6 +467,7 @@ def default_bold_font() -> Path | None:
 def preview(
     build: Path, accepted_gaps: list[str], font: Path | None, eligibility_path: Path | None = None,
     *, included_evidence_ids: tuple[str, ...] = (), selected_credential_ids: tuple[str, ...] | None = None,
+    section_order: tuple[str, ...] = DEFAULT_SECTION_ORDER,
 ) -> str:
     require_supported_route(build)
     profile, coverage = reviewed(build)
@@ -489,8 +493,8 @@ def preview(
     unresolved = check_eligibility(profile, candidate, coverage, eligibility, registry_stamp)
     intake = intake_audit(build, profile)
     versions = document_versions(request.formats)
-    lines = canonical_lines(content)
-    rows = presentation_rows(content)
+    lines = canonical_lines(content, section_order=section_order)
+    rows = presentation_rows(content, section_order=section_order)
     font_sha = bold_font_sha = None
     with new_stage(build / "preview") as stage:
         write_json(stage / "resume-content.json", resume_content_payload(content))
@@ -554,6 +558,8 @@ def preview(
             metadata["included_evidence_ids"] = included_evidence_ids
         if selected_credential_ids is not None:
             metadata["selected_credential_ids"] = selected_credential_ids
+        if section_order != DEFAULT_SECTION_ORDER:
+            metadata["section_order"] = section_order
         write_json(stage / "preview-manifest.json", metadata)
         write_json(stage / "render-receipt.json", {"preview_sha256": digest(encoded(metadata))})
     return digest(encoded(metadata))
@@ -643,7 +649,10 @@ def release(
             output.parent.mkdir(exist_ok=True)
             output.write_bytes(content)
             artifact_hashes[path] = artifact_hash
-        verify_application_content(stage, canonical_content, request.page_limit, artifact_hashes)
+        verify_application_content(
+            stage, canonical_content, request.page_limit, artifact_hashes,
+            section_order=tuple(metadata.get("section_order", DEFAULT_SECTION_ORDER)),
+        )
         write_json(stage / "build-manifest.json", {
             **metadata,
             "approved_preview_sha256": preview_sha,
@@ -666,10 +675,11 @@ def verify_render_receipt(draft: Path, metadata: dict) -> None:
             raise ValueError("the preview differs from its original render receipt")
 
 
-def verify_application_content(output: Path, content: ResumeContent, page_limit: int, names) -> None:
+def verify_application_content(output: Path, content: ResumeContent, page_limit: int, names, *,
+                               section_order: tuple[str, ...] = DEFAULT_SECTION_ORDER) -> None:
     from .render import PRIVATE_LABEL
 
-    rows = presentation_rows(content)
+    rows = presentation_rows(content, section_order=section_order)
     if any(PRIVATE_LABEL.casefold() in row.text.casefold() for row in rows):
         raise ValueError("a private review label appears in the application content")
     if EXPORT_NAMES["pdf"] in names:
@@ -677,7 +687,8 @@ def verify_application_content(output: Path, content: ResumeContent, page_limit:
     if EXPORT_NAMES["docx"] in names:
         verify_docx(rows, output / EXPORT_NAMES["docx"], clean=True)
     if EXPORT_NAMES["txt"] in names:
-        if (output / EXPORT_NAMES["txt"]).read_bytes() != ("\n".join(canonical_lines(content)) + "\n").encode():
+        expected = "\n".join(canonical_lines(content, section_order=section_order)) + "\n"
+        if (output / EXPORT_NAMES["txt"]).read_bytes() != expected.encode():
             raise ValueError("released text differs from the selected content")
 
 
@@ -782,6 +793,7 @@ def verify_release(build: Path) -> dict:
     verify_render_receipt(draft, preview)
     observed = hash_files(draft, preview_names)
     final = load(FinalCoverage, draft / "final-coverage.json")
+    section_order = tuple(manifest.get("section_order", DEFAULT_SECTION_ORDER))
     if (
         manifest["input_hashes"] == input_checksums(build)
         and manifest["job_review_hashes"] == job_review_hashes(build)
@@ -793,14 +805,14 @@ def verify_release(build: Path) -> dict:
         and set(manifest.get("required_gap_acknowledgments", {})) == set(final.required_gaps + final.required_omissions)
         and digest(encoded(resume_content_payload(content))) == observed["resume-content.json"]
         and digest(encoded(plan)) == observed["resume-plan.json"]
-        and digest(("\n".join(canonical_lines(content)) + "\n").encode("utf-8")) == observed["resume.txt"]
+        and digest(("\n".join(canonical_lines(content, section_order=section_order)) + "\n").encode()) == observed["resume.txt"]
     ):
         result["canonical_replay"] = "verified"
     if result["canonical_replay"] == "verified" and artifact_status == "verified":
         try:
             if EXPORT_NAMES["docx"] in artifacts and manifest["docx_pages_attested"] > request.page_limit:
                 raise ValueError("Word page-count attestation exceeds the requested limit")
-            verify_application_content(output, content, request.page_limit, artifacts)
+            verify_application_content(output, content, request.page_limit, artifacts, section_order=section_order)
         except (OSError, ValueError):
             result["artifact_integrity"] = "failed"
     if request.registry_file:

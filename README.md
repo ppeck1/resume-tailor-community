@@ -5,6 +5,8 @@ Resume Tailor turns a job posting and your own career evidence into a targeted r
 Try the sample posting in the app, or use the command-line practice run for a fully fictional walkthrough from intake to verified export.
 
 - [Open the app](#open-the-app)
+- [Change the résumé layout](#change-the-résumé-layout)
+- [Where your information goes](#where-your-information-goes)
 - [Bulk import your history](#bulk-import-your-history)
 - [Try the command-line practice run](#try-the-practice-run)
 - [Use your own information](#use-your-own-information)
@@ -13,11 +15,15 @@ Try the sample posting in the app, or use the command-line practice run for a fu
 
 ## Open the app
 
-On Windows, install Python 3.11 or newer. From GitHub choose **Code → Download ZIP**, extract it, and double-click **Start Resume Tailor.cmd**. First launch installs the app and its document dependencies. Keep the launcher window open while you work. You can also run `resume-tailor` from an installed Python environment.
+On 64-bit Windows, download **ResumeTailor.exe** and double-click it. The app opens in your browser. Keep the Resume Tailor window open while you work. The executable includes Python and the document tools. [Download ResumeTailor.exe](https://github.com/ppeck1/resume-tailor-community/releases/latest/download/ResumeTailor.exe)
+
+Windows may show a warning because the executable is unsigned. The release page lists the file's SHA-256 checksum if you want to check your download.
+
+If you prefer to run from source, install Python 3.11 or newer, download the project ZIP, and double-click **Start Resume Tailor.cmd** in the extracted folder. First launch installs the app.
 
 ### Paste a posting and link evidence
 
-Paste the full posting or drop a UTF-8 text file, fill in the employer and role, and select **Find keywords**. Select **Use a sample posting** to explore with fictional details. Open a keyword to see its exact wording, classify unclear passages, and link the experience that supports it.
+Paste the full posting or drop a text file, fill in the employer and role, and select **Find keywords**. Select **Use a sample posting** to try it with fictional details. Open a keyword to see the original wording, check what type of requirement it is, and link the résumé bullet that supports it.
 
 ![Fictional job showing the keyword bank, an eligibility question, and an Excel requirement linked to an inventory-reporting bullet](docs/images/job-keyword-bank.png)
 
@@ -29,7 +35,7 @@ Save your name and contact lines, then add roles and what you did. Use a year or
 
 ### Review the exact draft and download
 
-Resolve eligibility questions and confirm the posting and career facts. Generate the exact preview. Inspect the PDF and open the Word preview in Word to check its page count. Acknowledge any required gaps and approve that version.
+Answer the must-meet questions and check the job requirements and work history. Select **Make a preview**. Check the PDF and open the Word preview in Word to see how many pages it has. Review any job requirements you left out, then approve that version.
 
 ![Fictional PDF preview next to the Word page count and exact-layout confirmation](docs/images/review-preview.png)
 
@@ -37,7 +43,21 @@ After verification, use the **Download PDF** or **Download Word** button.
 
 ![Verified export screen showing the PDF, Word, and text download buttons](docs/images/verified-downloads.png)
 
-The app saves the reusable timeline and one active application under `%LOCALAPPDATA%\Resume Tailor`. Changing the posting starts a fresh set of job-specific links and decisions. Previous review files stay in the local data folder. The app has no employer submission step. For a separate practice workspace, use `resume-tailor --workspace private/practice`.
+## Change the résumé layout
+
+In **Review & export**, open **Change the résumé layout**. Drag Experience, Education, and Licenses into the order you want, or use **Move up** and **Move down**. The quick choices put Experience or Licenses first.
+
+Your name and contact details stay at the top. The sections flow down the page within fixed margins, and empty sections stay off the résumé. Make a new preview after moving a section. Both the PDF and Word file follow the order you approve.
+
+![Résumé layout controls with move buttons and the reordered working draft](docs/images/section-layout.png)
+
+## Where your information goes
+
+Open **Your information** to see the folder the app uses. The usual Windows location is `%LOCALAPPDATA%\Resume Tailor`. It holds your timeline, one active application, job postings, answers, and a record of previews and exports. Changing the posting clears the old job-specific links and answers. It keeps your history available for the next application.
+
+The app reads the posting and makes the résumé on your computer. It sends nothing to an employer or an AI service. When you download a PDF or Word file, your browser saves a copy. You decide where to send that file.
+
+Use **Download history backup** to save a JSON copy of your contact details, roles, bullets, education, and licenses. The backup leaves out job postings and review decisions. To open a separate practice workspace, use `ResumeTailor.exe --workspace private/practice` from PowerShell.
 
 ## Bulk import your history
 
@@ -160,3 +180,13 @@ The project runs locally after installation. Keep personal records and generated
 ```
 
 The Windows workflow tests the CLI and release review, document exports, rejection of stale evidence, and schema consistency. Run `resume-pipeline schemas --output schemas` after changing a data contract. Keep development examples fictional.
+
+### Build the Windows executable
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-lock.txt
+.\.venv\Scripts\python.exe -m pip install -e ".[documents,windows-build]"
+.\scripts\build-windows.ps1
+```
+
+The build writes `dist/ResumeTailor.exe` and `dist/THIRD-PARTY-NOTICES.txt`. The executable is built with [PyInstaller](https://pyinstaller.org/en/stable/usage.html).

@@ -14,7 +14,7 @@ import webbrowser
 
 from pydantic import ValidationError
 
-from .contracts import Contract, Line
+from .contracts import Contract, Line, canonical_json_bytes
 from .operator_review import _local_review_lock
 from .workspace import Draft, HistoryImport, ReleaseConfirmation, ReviewConfirmation, Workspace
 
@@ -76,8 +76,12 @@ class LocalHandler(BaseHTTPRequestHandler):
                          "base-uri 'none'; form-action 'none'")
         if disposition:
             self.send_header("Content-Disposition", disposition)
-        self.end_headers()
-        self.wfile.write(payload)
+        try:
+            self.end_headers()
+            self.wfile.write(payload)
+        except ConnectionError:
+            # A browser can leave the preview while a file is being sent.
+            return
 
     def json(self, status, payload):
         self.send(status, json.dumps(payload, ensure_ascii=False).encode(), "application/json; charset=utf-8")
@@ -103,6 +107,11 @@ class LocalHandler(BaseHTTPRequestHandler):
                 with self.server.operation:
                     response = self.server.workspace.state()
                 self.json(HTTPStatus.OK, response)
+            elif path == "/history-backup.json":
+                with self.server.operation:
+                    payload = canonical_json_bytes(self.server.workspace.history_backup())
+                self.send(HTTPStatus.OK, payload, "application/json; charset=utf-8",
+                          disposition='attachment; filename="resume-tailor-history.json"')
             elif path.startswith("/files/"):
                 _, _, stage, identifier, format_ = path.split("/")
                 with self.server.operation:

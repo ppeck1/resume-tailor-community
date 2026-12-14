@@ -8,7 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from resume_tailor.desktop import LocalServer
-from resume_tailor.pipeline import default_font
+from resume_tailor.pipeline import default_font, digest, encoded
 from resume_tailor.workspace import Draft, HistoryImport, ReleaseConfirmation, ReviewConfirmation, Workspace
 
 
@@ -133,6 +133,65 @@ def test_invalid_bulk_history_is_all_or_nothing(tmp_path):
     assert not (tmp_path / "draft.json").exists()
 
 
+@pytest.mark.skipif(
+    not default_font().is_file() or not all(find_spec(name) for name in ("docx", "pypdf", "reportlab")),
+    reason="document export dependencies or Windows Arial unavailable",
+)
+def test_layout_order_survives_release_and_layout_changes_need_a_new_preview(tmp_path):
+    from io import BytesIO
+    from docx import Document
+    from pypdf import PdfReader
+
+    workspace = Workspace(tmp_path)
+    sample(workspace)
+    original = workspace.draft()
+    assert original.version == digest(encoded(original.model_dump(mode="json", exclude={"section_order"})))
+    backup = workspace.history_backup()
+    assert [role.title for role in backup.roles] == ["Inventory Assistant"]
+    assert backup.roles[0].evidence[0].tool == "Excel"
+    assert "posting" not in backup.model_dump()
+    with pytest.raises(ValidationError, match="exactly once"):
+        Draft(section_order=("experience", "experience", "education"))
+    incoming = HistoryImport(
+        schema_version=1, name=original.name,
+        credentials=[
+            {"kind": "education", "text": "Example College Associate Degree"},
+            {"kind": "licensure", "text": "Fictional State License"},
+        ],
+    )
+    workspace.import_history(original.version, incoming)
+    draft = workspace.draft()
+    updated = Draft.model_validate({
+        **draft.model_dump(), "selected_credentials": [item.id for item in draft.credentials],
+        "section_order": ["experience", "education", "licensure"],
+    })
+    version = workspace.save(draft.version, updated)["version"]
+    preview = workspace.make_preview(ReviewConfirmation(
+        version=version, reviewed_job=True, reviewed_evidence=True, reviewed_eligibility=True,
+    ))["review"]
+    decision = ReleaseConfirmation(
+        version=version, preview_sha256=preview["preview_sha256"], approved_layout=True,
+        word_pages=1, acknowledged_gaps=True,
+    )
+    result = workspace.publish(decision)
+    assert result["review"]["state"] == "released"
+    identifier = preview["id"]
+    ordered = ["Inventory Assistant", "Example College Associate Degree", "Fictional State License"]
+    pdf = PdfReader(BytesIO(workspace.file("release", identifier, "pdf")))
+    doc = Document(BytesIO(workspace.file("release", identifier, "docx")))
+    for exported in (
+        workspace.file("release", identifier, "txt").decode(),
+        "\n".join(page.extract_text() for page in pdf.pages),
+        "\n".join(paragraph.text for paragraph in doc.paragraphs),
+    ):
+        assert [exported.index(phrase) for phrase in ordered] == sorted(exported.index(phrase) for phrase in ordered)
+
+    other = updated.model_copy(update={"section_order": ("education", "experience", "licensure")})
+    assert workspace.save(version, other)["review"] is None
+    with pytest.raises(ValueError, match="workspace changed"):
+        workspace.publish(decision)
+
+
 def test_local_http_session_checks(tmp_path):
     with LocalServer(Workspace(tmp_path)) as server:
         worker = Thread(target=server.serve_forever)
@@ -173,6 +232,11 @@ def test_local_http_session_checks(tmp_path):
             imported = json.loads(response.read())
             assert len(imported["draft"]["roles"]) == 2
             assert not imported["draft"]["selected"]
+            client.request("GET", "/history-backup.json")
+            response = client.getresponse()
+            assert response.status == 200 and "attachment" in response.getheader("Content-Disposition")
+            backup = HistoryImport.model_validate_json(response.read())
+            assert backup.name == "Morgan Example" and len(backup.roles) == 2
         finally:
             client.close()
             server.shutdown()
