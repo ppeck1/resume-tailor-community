@@ -6,6 +6,7 @@ Try the full practice application in the app before adding your own information.
 
 - [Open the app](#open-the-app)
 - [Try the practice application](#try-the-practice-application)
+- [Walkthrough with a real job listing](#walkthrough-with-a-real-job-listing)
 - [Check job alignment](#check-job-alignment)
 - [Add projects and a portfolio](#add-projects-and-a-portfolio)
 - [Change the résumé layout](#change-the-résumé-layout)
@@ -32,6 +33,34 @@ If you prefer to run from source, install Python 3.11 or newer, download the pro
 3. Make a preview. Open the Word copy and check its page count. Approve the exact preview and download the files. The downloads begin with `practice-resume` and contain fictional details.
 
 Use **Back to my workspace** to return to your own work. Practice has its own folder and its own reset button.
+
+## Walkthrough with a real job listing
+
+This 0.6.0 simulation follows the remote **RN Clinical Documentation Informaticist** opening at Northern Arizona Healthcare, requisition 2026-23405. The screenshots use a short summary of the posting and career facts from the public portfolio. Phone, street address, and private records were removed before capture. Paste the full employer posting for your own application. [Employer posting](https://careers-nahealth.icims.com/jobs/23405/rn-clinical-documentation-informaticist---remote-%28see-full-posting-for-eligible-states%29/job?in_iframe=1) · [Public portfolio](https://ppeck.me/)
+
+### 1. Set up your history
+
+Open the app and choose **Career history**. Add your contact details and roles, or import a filled-in [history template](src/resume_tailor/web/history-template.json) under **Import career history from JSON**. Add education, licenses, and relevant projects. Save a backup from **Your information** so you can reuse the same history for the next job.
+
+![Career history and public portfolio link, with phone and street address replaced by text labels](docs/images/nah-setup.png)
+
+### 2. Paste the posting and match your experience
+
+In **Job posting**, add the employer, title, and posting text, then select **Find keywords**. Pick a requirement or duty, choose a saved bullet that supports it, and select **Link this bullet**. Check **Include this bullet in the draft** if you want it in this résumé. The example links experience creating reusable Epic templates to the documentation improvement duty.
+
+![The keyword bank connects an Epic documentation bullet to a duty in the example posting](docs/images/nah-keyword-bank.png)
+
+### 3. Review gaps and must-meet questions
+
+Select **Check alignment** to see which items have linked bullets included. The score shown here uses the condensed example. The simulation leaves formal coding and MS-DRG work unlinked. Under **Review & export**, review the residence, education, and RN license requirements. The posting describes a timed CCDS requirement, so the simulation leaves its applicability for the applicant to clarify.
+
+![Alignment for the condensed example, with separate must-meet questions and evidence gaps](docs/images/nah-alignment.png)
+
+![Working résumé draft and the unanswered CCDS question before the approval stage](docs/images/nah-review.png)
+
+### 4. Preview and download after approval
+
+Once you have reviewed the requirements and recorded your own answers, select **Make a preview**. Check the text, order, and links in the PDF and the page count in the Word preview. After you approve that exact version, use **Download PDF** under **PDF ready to upload**. The Northern Arizona Healthcare simulation stopped at private review. The [fictional download example](#review-the-exact-draft-and-download) shows the final screen.
 
 ## Use your own posting
 
