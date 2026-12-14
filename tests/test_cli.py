@@ -63,6 +63,26 @@ def test_local_agent_flow_and_released_status(reviewed_build):
     assert verification["canonical_replay"] == "verified"
 
 
+def test_preflight_and_build_listing(reviewed_build, tmp_path):
+    candidate_path = FIXTURE / "candidate.json"
+    identity = FIXTURE / "identity.json"
+    candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
+    report = invoke("doctor", "--candidate", candidate_path, "--identity", identity,
+                    "--selection", FIXTURE / "selection.json", machine=True)
+    assert report["state"] == "ready_for_review"
+    assert not report["findings"]
+    lookup = invoke("locate", "--source", FIXTURE / "attestation.txt",
+                    "--quote", candidate["evidence"][0]["claim"], machine=True)
+    assert lookup["locators"] == [candidate["evidence"][0]["locator"]]
+    collection = invoke("builds", "--output-root", reviewed_build.parent, machine=True)["builds"]
+    assert collection == [{"build_id": reviewed_build.name, "state": "ready_to_preview", "next_action": "preview"}]
+    candidate["evidence"][0]["locator"] = "line 999"
+    candidate["evidence"][1]["claim"] = "This phrase is absent."
+    broken = tmp_path / "broken.json"
+    broken.write_text(json.dumps(candidate), encoding="utf-8")
+    report = invoke("doctor", "--candidate", broken, "--identity", identity,
+                    "--registry", FIXTURE / "evidence-registry.json", machine=True, expected=1)
+    assert {row["code"] for row in report["findings"]} == {"invalid_locator", "text_mismatch"}
 def test_incomplete_release_detected_after_retention(reviewed_build):
     release_fixture(reviewed_build)
     output = reviewed_build / "release"

@@ -16,6 +16,7 @@
       <button data-page="job" aria-current="page" type="button">Job posting</button>
       <button data-page="history" type="button">Career history</button>
       <button data-page="review" type="button">Review &amp; export</button>
+      <button data-page="assistant" type="button">Assistant suggestions</button>
       <button data-page="privacy" type="button">Your information</button>
     </nav>
     <p class="local-note">Files are saved on this device.</p>
@@ -23,11 +24,30 @@
   <main id="main">
     <div id="message" role="status" class="message" hidden></div>
     <div id="error" role="alert" class="error" hidden></div>
+    <aside id="practice-guide" class="panel" hidden>
+      <div class="section-head"><h2>Practice application</h2><a class="secondary" href="/">Back to my workspace</a></div>
+      <ol>
+        <li>Open the Excel requirement. Link the saved inventory bullet and include it in the résumé.</li>
+        <li>In Career history, open the practice project and try including its bullet.</li>
+        <li>In Review &amp; export, answer the schedule question as Morgan. Review the preview, check its page count in Word, and download the fictional files.</li>
+      </ol>
+    </aside>
     <section data-view="job" aria-labelledby="job-title">
       <header class="page-head">
         <div><h1 id="job-title">Tailor to a job</h1><p id="job-subtitle">Start with the full job posting.</p></div>
-        <button type="button" class="secondary" id="open-review">Review résumé</button>
+        <div class="actions wrap">
+          <a class="secondary" id="open-practice" href="/?practice=1" target="_blank" rel="noopener">Try the practice application</a>
+          <button type="button" class="secondary" id="open-review">Review résumé</button>
+        </div>
       </header>
+      <details class="panel" id="new-application-box" hidden>
+        <summary id="new-application-title">Start a new application</summary>
+        <form id="new-application-form">
+          <p id="new-application-note">Keep your career history and any files you already downloaded. The current posting, links, and answers will be cleared.</p>
+          <label id="keep-selection-label" class="check"><input type="checkbox" name="keep_selection"> Start with the same résumé bullets, education, and licenses</label>
+          <button class="secondary" id="start-application" type="submit">Start with a blank posting</button>
+        </form>
+      </details>
       <details class="panel posting" id="posting-box" open>
         <summary id="posting-summary">Paste or drop a job posting</summary>
         <form id="posting-form">
@@ -67,7 +87,10 @@
     <section data-view="history" aria-labelledby="history-title" hidden>
       <header class="page-head">
         <div><h1 id="history-title">Career history</h1><p>Save your experience once. Choose what to use for each job.</p></div>
-        <button class="primary" id="new-role" type="button">Add a role</button>
+        <div class="actions wrap">
+          <button class="secondary" id="new-project" type="button">Add a project</button>
+          <button class="primary" id="new-role" type="button">Add a role</button>
+        </div>
       </header>
       <details class="panel" id="identity-box" open>
         <summary>Résumé contact details</summary>
@@ -78,13 +101,17 @@
               <textarea name="contacts" rows="3" placeholder="Email, phone, location, or website"></textarea>
             </label>
           </div>
+          <label>Portfolio or GitHub link <span class="muted">· optional</span>
+            <input name="portfolio" type="url" maxlength="400" placeholder="https://example.org/my-work" aria-describedby="portfolio-hint">
+          </label>
+          <p id="portfolio-hint" class="hint">Use a public HTTPS link you want employers to see on every résumé.</p>
           <button class="secondary" type="submit">Save contact details</button>
         </form>
       </details>
       <details class="panel history-import" id="history-import-box">
         <summary>Import career history from JSON</summary>
         <form id="history-import-form">
-          <p class="hint">Add roles, evidence, and credentials to this profile. Review imported facts before using them in a résumé.</p>
+          <p class="hint">Add roles, projects, bullets, education, and licenses. Review imported facts before using them in a résumé.</p>
           <div class="actions">
             <a class="secondary" href="/history-template.json" download>Download JSON template</a>
             <label class="secondary file-button">Choose a JSON file<input id="history-file" type="file" accept=".json,application/json"></label>
@@ -97,18 +124,22 @@
         <section aria-labelledby="timeline-title">
           <h2 id="timeline-title">Work timeline</h2>
           <div id="role-list" class="term-list"></div>
+          <h2>Projects and community work</h2>
+          <div id="project-list" class="term-list"></div>
         </section>
         <div class="stack">
           <form id="role-form" class="panel">
             <h2 id="role-form-title">Add a role</h2>
+            <label><span id="subject-title-label">Role title</span><input name="title" required maxlength="400"></label>
             <div class="fields two">
-              <label>Role title<input name="title" required maxlength="400"></label>
-              <label>Organization<input name="organization" required maxlength="400"></label>
-              <label>Start date<input name="start" required pattern="\d{4}(-\d{2}(-\d{2})?)?" placeholder="YYYY or YYYY-MM"></label>
-              <label>End date<input name="end" required pattern="\d{4}(-\d{2}(-\d{2})?)?" placeholder="YYYY or YYYY-MM"></label>
+              <label data-employment>Organization<input name="organization" required maxlength="400"></label>
+              <label data-employment>Start date<input name="start" required pattern="\d{4}(-\d{2}(-\d{2})?)?" placeholder="YYYY or YYYY-MM"></label>
+              <label data-employment>End date<input name="end" required pattern="\d{4}(-\d{2}(-\d{2})?)?" placeholder="YYYY or YYYY-MM"></label>
+              <label data-project hidden>Type<select name="kind"><option value="project">Project</option><option value="community">Community work</option></select></label>
+              <label data-project hidden>Public link <span class="muted">· optional</span><input name="url" type="url" maxlength="400" placeholder="https://example.org/project"></label>
             </div>
-            <label class="check"><input type="checkbox" name="current"> I currently work here</label>
-            <div class="actions"><button class="primary" type="submit">Save role</button><button class="quiet" id="remove-role" type="button" hidden>Remove role</button></div>
+            <label class="check" data-employment><input type="checkbox" name="current"> I currently work here</label>
+            <div class="actions"><button class="primary" id="save-role" type="submit">Save role</button><button class="quiet" id="remove-role" type="button" hidden>Remove role</button></div>
           </form>
           <section id="role-evidence" class="panel" aria-labelledby="evidence-title" hidden>
             <header class="section-head"><h2 id="evidence-title">Résumé bullets</h2><button id="new-fact" class="quiet" type="button">Add a bullet</button></header>
@@ -160,6 +191,26 @@
       </div>
     </section>
 
+    <section data-view="assistant" aria-labelledby="assistant-title" hidden>
+      <header class="page-head"><div><h1 id="assistant-title">Assistant suggestions</h1><p>Review suggested changes before adding them to your draft.</p></div></header>
+      <form id="proposal-form" class="panel">
+        <p>Use the template to ask an assistant for bullet ideas, exact lines from the posting, or ways to match requirements to saved bullets.</p>
+        <p class="hint">Resume Tailor reads the file on this computer. If you use an outside assistant, share only the details you want that service to receive. Check every suggestion against the original source.</p>
+        <div class="actions wrap">
+          <a class="secondary" href="/assistant-template.json" download>Download assistant template</a>
+          <label class="secondary file-button">Choose a JSON file<input id="proposal-file" type="file" accept=".json,application/json"></label>
+        </div>
+        <label>Suggestions JSON<textarea name="proposal" required rows="7" placeholder="Paste the completed assistant template here."></textarea></label>
+        <button class="primary" type="submit">Review suggestions</button>
+      </form>
+      <form class="panel" id="proposal-review" hidden>
+        <h2>Choose which changes to add</h2>
+        <p>Nothing is added until you select a suggestion and confirm it. You still review the posting, facts, and final files.</p>
+        <div id="proposal-list"></div>
+        <button class="primary" type="submit">Add checked suggestions to draft</button>
+      </form>
+    </section>
+
     <section data-view="privacy" aria-labelledby="privacy-title" hidden>
       <header class="page-head">
         <div><h1 id="privacy-title">Your information</h1><p>Resume Tailor runs on this computer, in your browser.</p></div>
@@ -173,7 +224,7 @@
         <section class="panel stack">
           <h2>How it’s used</h2>
           <p>The app reads your posting to find requirements and uses the work history you select to build the résumé. That work happens on your device. The app sends nothing to an AI service or employer.</p>
-          <p>You choose what to put in the résumé. The PDF and Word files can contain your contact details and career information. After you download a file, your browser saves it to the location you choose or its Downloads folder.</p>
+          <p>You choose what to put in the résumé. The PDF and Word files can contain your contact details, projects, and career information. After you download a file, your browser saves it to the location you choose or its Downloads folder.</p>
         </section>
         <section class="panel stack">
           <h2>Keep a copy of your history</h2>

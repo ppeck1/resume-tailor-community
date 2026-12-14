@@ -6,7 +6,7 @@ from pydantic import Field
 
 from .contracts import Contract, Credential, Id, JobProfile, Line, Request, Snapshot, subject_matches_excerpt, unique
 from .pipeline import (
-    assemble_content, default_bold_font, default_font, digest, encoded, hash_files, input_checksums,
+    assemble_content, default_bold_font, digest, encoded, hash_files, input_checksums, pdf_font_path,
     load, load_candidate_and_identity, new_stage, require_supported_route, template_version, verify_profile, write_json,
 )
 from .suggestions import evidence_suggestions
@@ -86,7 +86,7 @@ def review_draft(
     resume_files = ["resume.txt", "resume.pdf", "resume.docx"]
     with new_stage(output) as stage:
         (stage / "resume.txt").write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
-        write_pdf(rows, stage / "resume.pdf", font or default_font(),
+        write_pdf(rows, stage / "resume.pdf", pdf_font_path(font),
                   bold_font=default_bold_font() if font is None else None)
         write_docx(rows, stage / "resume.docx")
         pages = verify_pdf(rows, stage / "resume.pdf", request.page_limit)

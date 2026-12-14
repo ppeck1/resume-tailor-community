@@ -10,7 +10,8 @@ from pydantic import AwareDatetime, Field
 
 from typing import Literal
 
-from .contracts import Candidate, Contract, Digest, Id, Identity, Line, canonical_json_bytes, subject_matches_excerpt
+from .contracts import (Candidate, Contract, Credential, Digest, Evidence, Id, Identity, Line,
+                        canonical_json_bytes, subject_matches_excerpt)
 
 
 class SourceBinding(Contract):
@@ -109,13 +110,18 @@ def read_source(root: Path, binding: SourceBinding, expected: str, source_id: st
     resolved = path.resolve(strict=True)
     if not resolved.is_relative_to(root) or not resolved.is_file():
         raise ValueError(f"source {source_id} is outside the registry folder or is not a file")
-    with resolved.open("rb") as source:
-        raw = source.read(MAX_SOURCE_BYTES + 1)
-    if len(raw) > MAX_SOURCE_BYTES:
-        raise ValueError(f"source {source_id} exceeds the local source size limit")
+    raw = source_bytes(resolved, f"source {source_id}")
     if "sha256:" + sha256(raw).hexdigest() != expected:
         raise ValueError(f"source {source_id} differs from the candidate bundle hash")
     return tuple(raw.decode("utf-8-sig").splitlines())
+
+
+def source_bytes(path: Path, label: str) -> bytes:
+    with path.open("rb") as source:
+        raw = source.read(MAX_SOURCE_BYTES + 1)
+    if len(raw) > MAX_SOURCE_BYTES:
+        raise ValueError(f"{label} exceeds the local source size limit")
+    return raw
 
 
 def anchored_excerpt(lines: tuple[str, ...], locator: str, label: str) -> str:
@@ -127,6 +133,14 @@ def anchored_excerpt(lines: tuple[str, ...], locator: str, label: str) -> str:
     if not 1 <= start <= end <= len(lines) or end - start > 100:
         raise ValueError(f"{label} has an out-of-range source locator")
     return " ".join(" ".join(lines[start - 1:end]).split())
+
+
+def record_matches_excerpt(record, excerpt: str) -> bool:
+    if isinstance(record, Evidence):
+        return " ".join(record.claim.split()) in excerpt
+    if isinstance(record, Credential):
+        return " ".join(record.text.split()) == excerpt
+    return subject_matches_excerpt(record, excerpt)
 
 
 def verify_registry(
@@ -163,14 +177,14 @@ def verify_registry(
         label = f"role {role_id}"
         check_approval(registry.roles.get(role_id), role, label)
         source_text = excerpt_for(role.source_id, role.locator, label)
-        if not subject_matches_excerpt(role, source_text):
-            raise ValueError(f"{label} has a displayed title, organization, date, or link absent from its source span")
+        if not record_matches_excerpt(role, source_text):
+            raise ValueError(f"{label} has a detail absent from {role.locator} in source {role.source_id}")
     for item in sorted(eligible.values(), key=lambda evidence: evidence.id):
         label = f"evidence {item.id}"
         check_approval(registry.evidence.get(item.id), item, label)
         source_text = excerpt_for(item.source_id, item.locator, label)
-        if " ".join(item.claim.split()) not in source_text:
-            raise ValueError(f"{label} claim is absent from its source span")
+        if not record_matches_excerpt(item, source_text):
+            raise ValueError(f"{label} claim is absent from {item.locator} in source {item.source_id}")
     credential_ids = []
     for credential in candidate.credentials:
         if credential.status != "approved" or "resume" not in credential.allowed_uses:
@@ -178,8 +192,8 @@ def verify_registry(
         label = f"credential {credential.id}"
         check_approval(registry.credentials.get(credential.id), credential, label)
         source_text = excerpt_for(credential.source_id, credential.locator, label)
-        if " ".join(credential.text.split()) != source_text:
-            raise ValueError(f"{label} display text must match its retained source excerpt")
+        if not record_matches_excerpt(credential, source_text):
+            raise ValueError(f"{label} display text must match {credential.locator} in source {credential.source_id}")
         credential_ids.append(credential.id)
     stamp = {
         "revision": registry.revision,

@@ -2,6 +2,8 @@
 
 Use `resume-pipeline` from the project's local Python environment. On Windows after setup, the executable is `.venv\Scripts\resume-pipeline.exe`. Agent operations share the same local pipeline as the operator. Start with the synthetic fixture before processing a real posting.
 
+For the Windows browser app, start with [Review assistant suggestions](../README.md#review-assistant-suggestions) and its [JSON template](../src/resume_tailor/web/assistant-template.json). Use the separate [history template](../src/resume_tailor/web/history-template.json) to draft a whole timeline. A suggestion can quote what was supplied to the assistant. The person still checks it against the original source. Keep sensitive inputs local unless the person chooses to share them with a service.
+
 ```powershell
 $pipeline = ".\.venv\Scripts\resume-pipeline.exe"
 $result = & $pipeline build --candidate fixtures/synthetic/candidate.json --identity fixtures/synthetic/identity.json --registry fixtures/synthetic/evidence-registry.json --job-text fixtures/synthetic/job.txt --title "Operations Analyst" --employer "Example Health Cooperative" --json | ConvertFrom-Json
@@ -11,7 +13,10 @@ $build = Join-Path "outputs" $result.build_id
 
 | Operation | Expected next step |
 | --- | --- |
+| `doctor --candidate PATH --identity PATH --selection PATH --json` | Check the retained sources, hashes, references, and locators before building. Use `--registry` instead of `--selection` to use the registry's source paths. |
+| `locate --source PATH --quote-file PATH --json` | Look up exact wording from a UTF-8 quote file. The result includes the source hash and all matching line spans. Ask the operator when the match is missing or ambiguous. |
 | `build --json` | Give the operator the job profile reference and `job_profile_sha256` for review. |
+| `builds --output-root PATH --json` | Find saved CLI builds directly under an output folder by ID, state, and next action. |
 | `status --build PATH --json` | Follow `next_action`. Wait for the operator at a human review step. |
 | `review-draft --build PATH --profile PATH --candidate PATH --selection PATH --output-dir PATH --json` | Present the source-linked draft with the job and evidence decisions. The guarded run stays at its current stage. |
 | `prepare-review --build PATH [--profile PATH --candidate PATH --selection PATH --eligibility PATH --intake-review PATH --draft DIR] --json` | Stage proposals for the operator. Never treat a proposal or a marked wording draft as approved. |

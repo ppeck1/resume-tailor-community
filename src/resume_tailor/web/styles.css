@@ -91,6 +91,13 @@ blockquote { margin: 3px 0 0; padding: 3px 0 3px 11px; border-left: 3px solid #a
 .fact-row:last-child { margin-bottom: 12px; }
 .fact-row .check { font-size: 13px; margin-top: 3px; }
 #role-form-title { margin-bottom: 1px; }
+#role-list { margin-bottom: 18px; }
+#new-application-box, #practice-guide { margin-bottom: 18px; }
+#new-application-form, #proposal-review { margin-top: 12px; }
+#practice-guide { background: var(--soft); }
+#practice-guide ol { margin: 8px 0 0; padding-left: 22px; }
+#practice-guide li + li { margin-top: 4px; }
+.resume-role { overflow-wrap: anywhere; }
 .resume-view { min-height: 340px; }
 .section-order { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
 .section-order li { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid var(--line); background: var(--base); border-radius: 8px; padding: 7px 9px; cursor: grab; }

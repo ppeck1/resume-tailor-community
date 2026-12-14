@@ -19,7 +19,15 @@ PRIVATE_LABEL = "PRIVATE REVIEW DRAFT"
 CREDENTIAL_HEADINGS = {"licensure": "Licensure", "education": "Education"}
 WORK_HEADINGS = {"project": "Selected Projects", "community": "Community Work"}
 DEFAULT_SECTION_ORDER = ("licensure", "education", "experience")
+PROJECT_SECTION_ORDER = (*DEFAULT_SECTION_ORDER, "projects")
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+
+
+class PageLimitExceeded(ValueError):
+    def __init__(self, pages: int, limit: int):
+        self.pages = pages
+        self.limit = limit
+        super().__init__(f"PDF uses {pages} pages, exceeding the {limit}-page limit")
 
 
 @dataclass(frozen=True)
@@ -63,9 +71,10 @@ class Row:
 
 
 def validate_section_order(order: tuple[str, ...]) -> tuple[str, ...]:
-    if len(order) != len(DEFAULT_SECTION_ORDER) or set(order) != set(DEFAULT_SECTION_ORDER):
-        raise ValueError("Put each résumé section in the layout exactly once.")
-    return order
+    for allowed in (DEFAULT_SECTION_ORDER, PROJECT_SECTION_ORDER):
+        if len(order) == len(allowed) and set(order) == set(allowed):
+            return order
+    raise ValueError("Put each résumé section in the layout exactly once.")
 
 
 def canonical_lines(content: ResumeContent, *, section_order: tuple[str, ...] = DEFAULT_SECTION_ORDER) -> list[str]:
@@ -73,7 +82,7 @@ def canonical_lines(content: ResumeContent, *, section_order: tuple[str, ...] = 
     lines = [content.display_name, *content.contacts]
     for kind, heading, entries in layout_sections(content, section_order):
         lines.append(heading)
-        if kind != "experience":
+        if kind not in {"experience", "projects"}:
             lines.extend(item.text for item in entries)
             continue
         for entry in entries:
@@ -99,10 +108,13 @@ def work_sections(content: ResumeContent):
 
 
 def layout_sections(content: ResumeContent, order: tuple[str, ...]):
+    split_projects = "projects" in order
     for kind in validate_section_order(order):
-        if kind == "experience":
+        if kind in {"experience", "projects"}:
             for heading, entries in work_sections(content):
-                yield kind, heading, entries
+                is_project = isinstance(entries[0].role, WorkSample)
+                if not split_projects or is_project == (kind == "projects"):
+                    yield kind, heading, entries
         else:
             credentials = [item for item in content.credentials if item.kind == kind]
             if credentials:
@@ -157,7 +169,7 @@ def presentation_rows(content: ResumeContent, *, private: bool = False,
 
     for kind, heading, entries in layout_sections(content, section_order):
         rows.append(row("section", heading))
-        if kind != "experience":
+        if kind not in {"experience", "projects"}:
             rows.extend(row("credential", item.text) for item in entries)
             continue
         for entry in entries:
@@ -340,7 +352,7 @@ def verify_pdf(rows: list[Row], output: Path, page_limit: int, *, clean: bool = 
     reader = PdfReader(output)
     count = len(reader.pages)
     if not 1 <= count <= page_limit:
-        raise ValueError(f"PDF uses {count} pages, exceeding the {page_limit}-page limit")
+        raise PageLimitExceeded(count, page_limit)
     text = "\n".join(page.extract_text() for page in reader.pages)
     if normalize(text) != normalize("\n".join(row.text for row in rows)):
         raise ValueError("PDF text or reading order differs from the layout")

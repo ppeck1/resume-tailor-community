@@ -2,11 +2,14 @@
 
 Resume Tailor turns a job posting and your own career evidence into a targeted résumé. Paste a posting, build a reusable career timeline, and choose which facts support each requirement. Review the exact draft and export a PDF, an editable Word document, and plain text. The browser app runs locally on your computer.
 
-Try the sample posting in the app, or use the command-line practice run for a fully fictional walkthrough from intake to verified export.
+Try the full practice application in the app before adding your own information. The command line also has a fictional walkthrough.
 
 - [Open the app](#open-the-app)
+- [Try the practice application](#try-the-practice-application)
+- [Add projects and a portfolio](#add-projects-and-a-portfolio)
 - [Change the résumé layout](#change-the-résumé-layout)
 - [Where your information goes](#where-your-information-goes)
+- [Review assistant suggestions](#review-assistant-suggestions)
 - [Bulk import your history](#bulk-import-your-history)
 - [Try the command-line practice run](#try-the-practice-run)
 - [Use your own information](#use-your-own-information)
@@ -21,19 +24,35 @@ Windows may show a warning because the executable is unsigned. The release page 
 
 If you prefer to run from source, install Python 3.11 or newer, download the project ZIP, and double-click **Start Resume Tailor.cmd** in the extracted folder. First launch installs the app.
 
+## Try the practice application
+
+1. On **Job posting**, select **Try the practice application**. It opens another tab with a fictional job, career history, and project.
+2. Link the Excel requirement to the inventory bullet. In **Career history**, choose whether to include the example project. In **Review & export**, answer the schedule question as Morgan and check the facts.
+3. Make a preview. Open the Word copy and check its page count. Approve the exact preview and download the files. The downloads begin with `practice-resume` and contain fictional details.
+
+Use **Back to my workspace** to return to your own work. Practice has its own folder and its own reset button.
+
+## Use your own posting
+
 ### Paste a posting and link evidence
 
 Paste the full posting or drop a text file, fill in the employer and role, and select **Find keywords**. Select **Use a sample posting** to try it with fictional details. Open a keyword to see the original wording, check what type of requirement it is, and link the résumé bullet that supports it.
 
 ![Fictional job showing the keyword bank, an eligibility question, and an Excel requirement linked to an inventory-reporting bullet](docs/images/job-keyword-bank.png)
 
+For your next listing, use **Start a new application** on the Job posting page. It clears the old posting, links, and answers. You can start with no résumé items selected or keep the same bullets, education, and licenses. Your career history stays saved. Save any finished downloads you need before switching. Prior exports stay in the app's local run folders and the browser shows the current application.
+
 ### Build your career history
 
 Save your name and contact lines, then add roles and what you did. Use a year or month when that is all you know. The tool and result are optional. Add education or licenses when relevant, or import multiple records together. Select the bullets that belong in this résumé.
 
-![Fictional timeline with the current role first, two evidence bullets, and the JSON import menu](docs/images/career-history.png)
+![Fictional timeline with the current role first, a project with a public link, and its selected bullet](docs/images/career-history.png)
 
-### Review the exact draft and download
+## Add projects and a portfolio
+
+Use **Career history → Add a project** for work you want to show separately from paid jobs. Enter a title, choose Project or Community work, and add a public HTTPS link if you have one. Save at least one bullet about your work and check **Include in this résumé**. Use **Résumé contact details → Portfolio or GitHub link** for a link next to your contact details. Check that a recipient can open the links before approving. Resume Tailor doesn't fetch the pages.
+
+## Review the exact draft and download
 
 Answer the must-meet questions and check the job requirements and work history. Select **Make a preview**. Check the PDF and open the Word preview in Word to see how many pages it has. Review any job requirements you left out, then approve that version.
 
@@ -43,9 +62,15 @@ After verification, use the **Download PDF** or **Download Word** button.
 
 ![Verified export screen showing the PDF, Word, and text download buttons](docs/images/verified-downloads.png)
 
+### If the résumé is too long
+
+The review screen shows how many pages the PDF needs and keeps the selected items visible. Uncheck the bullets or credentials you can leave out, then make a new preview. If the PDF needs exactly two pages, **Use two pages** is available with a one-page limit. Removed selections stay in Career history. The edited version needs its own preview and approval.
+
+![Page count with a list of selected bullets you can leave out](docs/images/page-fit.png)
+
 ## Change the résumé layout
 
-In **Review & export**, open **Change the résumé layout**. Drag Experience, Education, and Licenses into the order you want, or use **Move up** and **Move down**. The quick choices put Experience or Licenses first.
+In **Review & export**, open **Change the résumé layout**. Drag Experience, Projects, Education, and Licenses into the order you want, or use **Move up** and **Move down**. The quick choices put Experience or Licenses first. Projects appears when you add your first project.
 
 Your name and contact details stay at the top. The sections flow down the page within fixed margins, and empty sections stay off the résumé. Make a new preview after moving a section. Both the PDF and Word file follow the order you approve.
 
@@ -57,7 +82,17 @@ Open **Your information** to see the folder the app uses. The usual Windows loca
 
 The app reads the posting and makes the résumé on your computer. It sends nothing to an employer or an AI service. When you download a PDF or Word file, your browser saves a copy. You decide where to send that file.
 
-Use **Download history backup** to save a JSON copy of your contact details, roles, bullets, education, and licenses. The backup leaves out job postings and review decisions. To open a separate practice workspace, use `ResumeTailor.exe --workspace private/practice` from PowerShell.
+Use **Download history backup** to save a JSON copy of your contact details, roles, projects, bullets, education, and licenses. The backup leaves out job postings and review decisions. The practice application has a separate `practice` subfolder.
+
+## Review assistant suggestions
+
+Download the [assistant template](src/resume_tailor/web/assistant-template.json) under **Assistant suggestions**. An assistant can prepare a bullet for a saved role or project, quote a requirement from the posting, or suggest a match between a requirement and a saved bullet. If you need to load a whole career history, use the bulk import below.
+
+Ask for the exact saved title and organization, the source name and wording behind each proposed bullet, and exact quotes from the posting. Share only information you want that assistant service to receive. Resume Tailor doesn't call any assistant service.
+
+Paste the returned JSON or choose the file, then select **Review suggestions**. Check the proposal and the quoted source side by side. Add only the rows you've checked. Added bullets in Career history still need your review and selection. A proposed match you accept links and includes an existing bullet. Job eligibility and final approval remain your decisions.
+
+![Assistant suggestions screen showing proposed changes, source excerpts, and boxes for choosing what to add](docs/images/assistant-suggestions.png)
 
 ## Bulk import your history
 
@@ -65,6 +100,7 @@ In **Career history → Import career history from JSON**, select **Download JSO
 
 - Keep `"schema_version": 1`. Set `name` to the same name used in this workspace and include up to six résumé contact lines.
 - Add one object per job in `roles`. Use `YYYY`, `YYYY-MM`, or `YYYY-MM-DD` dates. Set `end` to `null` only for a current role.
+- Use `projects` for work samples. Enter the title, `kind` (`project` or `community`), optional HTTPS `url`, and bullets under `evidence`. You can also include a `portfolio` link. These fields are optional.
 - Put each bullet under the relevant role's `evidence` list. Supply the action and add a tool or result when the source supports it.
 - In `credentials`, use `education` or `licensure` and give the display wording you want. Leave license numbers out of the display text.
 
@@ -120,6 +156,8 @@ Your upload files are the paths labeled **Verified application file**. They live
 
 If you close the terminal, reopen it in the project folder, set `$tailor` again, and set `$build` to the original absolute path printed by the queue. Run `review` again. It resumes recorded decisions while the inputs match.
 
+If you lost the build path, run `& $tailor builds --output-root "$demo/builds"` to see each build ID, status, and next action.
+
 ## Use your own information
 
 Work in a local folder under `private/`, which Git ignores. One person can reuse a source file and candidate record across multiple applications. Keep each job posting in its own UTF-8 text file.
@@ -138,6 +176,15 @@ Work in a local folder under `private/`, which Git ignores. One person can reuse
 4. Check `status` and compare the proposed requirements against the complete posting. If you need a corrected profile, copy `job-profile.json`, preserve each exact quote and its character offsets, and pass the copy to `prepare-review --profile PATH` on a fresh build or revision. Optional `--intake-review` and `--eligibility` proposal files follow the [schemas](schemas). Run `review` locally to decide any hard gates, then follow the same two-stage preview and export process as the practice run.
 
 A local assistant can help format records and identify questions. You decide what your evidence supports and approve the files. See the [local assistant quickstart](docs/assistant-quickstart.md) for the structured commands.
+
+Before building, run `doctor` to check source hashes, references and locators. Use `locate` to find where exact wording appears in a retained source.
+
+```powershell
+& $tailor doctor --candidate fixtures/synthetic/candidate.json --identity fixtures/synthetic/identity.json --selection fixtures/synthetic/selection.json
+& $tailor locate --source fixtures/synthetic/attestation.txt --quote "Fictional"
+```
+
+A quote can appear in several places. Compare the returned lines and choose the span that supports the claim. A successful source check means the saved records agree, and the person reviewing them still confirms the underlying facts.
 
 ## How it works
 
@@ -158,7 +205,8 @@ A local assistant can help format records and identify questions. You decide wha
 | `resolve_stale_or_revoked_evidence`, source hash error, or incorrect locator | Check the source path, file hash, and exact line. Review the corrected versions in a fresh revision. Revoked claims need valid replacement evidence to return to a résumé. |
 | An unmet or unresolved hard gate | Check the exact requirement and the proposed proof. Record `unmet` or `unknown` when appropriate. The release stays blocked. Acknowledging an ordinary coverage gap does not clear a hard gate. |
 | A required gap appears | Check whether your source supports it. Add evidence and review a new preview if you have it, or acknowledge the gap and keep the unsupported claim out of the résumé. |
-| Preview is too long or PDF font loading fails | Windows export uses Arial by default. Use a narrower selection or request a two-page revision if appropriate. Check the actual Word layout before approving. |
+| Preview is too long | In the app, shorten the selection or change the limit and make a new preview. In the CLI, automatic selection uses a rough budget before rendering, and the measured PDF page count controls what passes. |
+| PDF font loading fails | Windows export uses Arial by default. Install Arial on Windows or pass an existing TrueType file to the CLI with `--pdf-font`. |
 | `review` asks for an interactive terminal | Run it directly in PowerShell. Piped input and automated approval are outside this workflow. |
 | The preview changed, release verification is partial, or files are missing | Check `status` and `verify-release`. A revision generates a new preview for approval. Keep the original build and retained evidence together. Use only files listed as verified. |
 
@@ -167,6 +215,8 @@ A local assistant can help format records and identify questions. You decide wha
 ### Limits
 
 Resume Tailor reads pasted job text. It has no built-in web scraper, model provider, applicant-tracking-system score, or application submission. It cannot verify whether an employer will accept an equivalency or whether a credential is still active. Federal postings are routed to manual review. Windows is the tested platform.
+
+On Windows the release can hold a file handle that blocks registry changes while it verifies and copies files. The hash checks still run on other operating systems. The Windows file lock is unavailable there.
 
 The project runs locally after installation. Keep personal records and generated files under `private/` or `outputs/`. A draft, review queue, registry, or audit file can contain sensitive information. Share the verified résumé files with employers.
 

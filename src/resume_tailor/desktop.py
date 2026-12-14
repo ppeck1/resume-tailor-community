@@ -15,7 +15,9 @@ import webbrowser
 from pydantic import ValidationError
 
 from .contracts import Contract, Line, canonical_json_bytes
-from .operator_review import _local_review_lock
+from .operator_review import _local_review_lock, _save
+from .practice import practice_draft
+from .proposals import Proposal, accept_proposal, describe_proposal
 from .workspace import Draft, HistoryImport, ReleaseConfirmation, ReviewConfirmation, Workspace
 
 
@@ -29,11 +31,27 @@ class ImportRequest(Contract):
     profile: HistoryImport
 
 
+class NewApplicationRequest(Contract):
+    version: Line
+    keep_selection: bool = False
+
+
+class ProposalRequest(Contract):
+    version: Line
+    proposal: Proposal
+
+
+class AcceptProposalRequest(ProposalRequest):
+    proposal_version: Line
+    rows: tuple[int, ...]
+
+
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/styles.css": ("styles.css", "text/css; charset=utf-8"),
     "/history-template.json": ("history-template.json", "application/json; charset=utf-8"),
+    "/assistant-template.json": ("assistant-template.json", "application/json; charset=utf-8"),
 }
 MIME = {
     "pdf": "application/pdf",
@@ -89,35 +107,51 @@ class LocalHandler(BaseHTTPRequestHandler):
     def trusted_host(self):
         return self.headers.get("Host") == self.server.authority
 
+    def work_path(self):
+        path = urlsplit(self.path).path
+        practice = path.startswith("/practice/")
+        return (path.removeprefix("/practice") if practice else path), practice
+
+    def workspace(self, practice):
+        if not practice:
+            return self.server.workspace
+        root = (self.server.workspace.root / "practice").resolve()
+        if root != self.server.workspace.root / "practice":
+            raise ValueError("The practice workspace must be inside the app folder.")
+        workspace = Workspace(root, practice=True)
+        if not (root / "draft.json").is_file():
+            _save(root / "draft.json", practice_draft())
+        return workspace
+
     def do_GET(self):
         if not self.trusted_host():
             self.json(HTTPStatus.FORBIDDEN, {"error": "Open the app using its local address."})
             return
-        path = urlsplit(self.path).path
+        path, practice = self.work_path()
         try:
             if path in STATIC:
                 filename, content_type = STATIC[path]
                 payload = files("resume_tailor").joinpath("web", filename).read_bytes()
                 if filename == "index.html":
                     payload = payload.replace(b"LOCAL_SESSION_TOKEN", self.server.token.encode())
-                disposition = ('attachment; filename="history-template.json"'
-                               if filename == "history-template.json" else None)
+                disposition = f'attachment; filename="{filename}"' if filename.endswith("-template.json") else None
                 self.send(HTTPStatus.OK, payload, content_type, disposition=disposition)
             elif path == "/api/state":
                 with self.server.operation:
-                    response = self.server.workspace.state()
+                    response = self.workspace(practice).state()
                 self.json(HTTPStatus.OK, response)
             elif path == "/history-backup.json":
                 with self.server.operation:
-                    payload = canonical_json_bytes(self.server.workspace.history_backup())
+                    payload = canonical_json_bytes(self.workspace(practice).history_backup())
                 self.send(HTTPStatus.OK, payload, "application/json; charset=utf-8",
                           disposition='attachment; filename="resume-tailor-history.json"')
             elif path.startswith("/files/"):
                 _, _, stage, identifier, format_ = path.split("/")
                 with self.server.operation:
-                    payload = self.server.workspace.file(stage, identifier, format_)
+                    payload = self.workspace(practice).file(stage, identifier, format_)
+                name = "practice-resume" if practice else "resume"
                 disposition = "inline" if stage == "preview" and format_ == "pdf" else (
-                    f'attachment; filename="resume{("-preview" if stage == "preview" else "")}.{format_}"'
+                    f'attachment; filename="{name}{("-preview" if stage == "preview" else "")}.{format_}"'
                 )
                 self.send(HTTPStatus.OK, payload, MIME[format_], disposition=disposition)
             else:
@@ -130,10 +164,12 @@ class LocalHandler(BaseHTTPRequestHandler):
                 or not compare_digest(self.headers.get("X-Resume-Tailor-Session", "").encode(), self.server.token.encode())):
             self.json(HTTPStatus.FORBIDDEN, {"error": "Open this action in the local Resume Tailor window."})
             return
-        path = urlsplit(self.path).path
+        path, practice = self.work_path()
         models = {
             "/api/draft": SaveRequest, "/api/history/import": ImportRequest,
             "/api/preview": ReviewConfirmation, "/api/release": ReleaseConfirmation,
+            "/api/new-application": NewApplicationRequest, "/api/proposal/check": ProposalRequest,
+            "/api/proposal/accept": AcceptProposalRequest,
         }
         model = models.get(path)
         if not model:
@@ -145,13 +181,21 @@ class LocalHandler(BaseHTTPRequestHandler):
                 raise ValueError("This request is empty, too large, or has the wrong format.")
             request = model.model_validate_json(self.rfile.read(length))
             with self.server.operation:
-                workspace = self.server.workspace
+                workspace = self.workspace(practice)
                 if path == "/api/draft":
                     result = workspace.save(request.version, request.draft)
                 elif path == "/api/history/import":
                     result = workspace.import_history(request.version, request.profile)
                 elif path == "/api/preview":
                     result = workspace.make_preview(request)
+                elif path == "/api/new-application":
+                    result = workspace.start_application(request.version, request.keep_selection)
+                elif path == "/api/proposal/check":
+                    result = describe_proposal(workspace.require_version(request.version), request.proposal)
+                elif path == "/api/proposal/accept":
+                    draft = workspace.require_version(request.version)
+                    updated = accept_proposal(draft, request.proposal, request.proposal_version, request.rows)
+                    result = workspace.save(request.version, updated)
                 else:
                     result = workspace.publish(request)
             self.json(HTTPStatus.OK, result)

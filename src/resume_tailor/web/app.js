@@ -8,10 +8,12 @@ const factForm = byId("fact-form");
 const identityForm = byId("identity-form");
 const credentialForm = byId("credential-form");
 const historyImportForm = byId("history-import-form");
+const proposalForm = byId("proposal-form");
+const workspacePath = new URLSearchParams(location.search).get("practice") === "1" ? "/practice" : "";
 const categories = {
   required: "Required", preferred: "Nice to have", responsibility: "Job duty", hard_gate: "Must meet to apply",
 };
-const sectionNames = { licensure: "Licenses", education: "Education", experience: "Experience" };
+const sectionNames = { licensure: "Licenses", education: "Education", experience: "Experience", projects: "Projects" };
 const defaultSections = ["licensure", "education", "experience"];
 const samplePosting = [
   "Northfield Co-op is looking for an Operations Coordinator to support our inventory team.",
@@ -30,11 +32,13 @@ let state;
 let page = "job";
 let activeTerm;
 let activeRole;
+let editingProject = false;
 let activeFact;
 let activeCredential;
 let termForNewFact;
 let draggedSection;
 let busy = false;
+let reviewedProposal;
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -102,7 +106,7 @@ async function request(path, payload) {
     headers: { "Content-Type": "application/json", "X-Resume-Tailor-Session": session },
     body: JSON.stringify(payload),
   } : {};
-  const response = await fetch(path, options);
+  const response = await fetch(workspacePath + path, options);
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || "The action could not be completed.");
   return data;
@@ -145,6 +149,14 @@ function renderPage() {
     else item.removeAttribute("aria-current");
   }
   for (const item of document.querySelectorAll("[data-view]")) item.hidden = item.dataset.view !== page;
+  byId("practice-guide").hidden = !state.practice;
+  const currentApp = state.practice !== undefined;
+  document.querySelector('[data-page="assistant"]').hidden = !currentApp;
+  byId("new-project").hidden = !currentApp;
+  byId("project-list").previousElementSibling.hidden = !currentApp;
+  byId("project-list").hidden = !currentApp;
+  identityForm.elements.portfolio.closest("label").hidden = !currentApp;
+  byId("portfolio-hint").hidden = !currentApp;
   if (page === "job") renderJob();
   if (page === "history") renderHistory();
   if (page === "review") renderReview();
@@ -152,6 +164,7 @@ function renderPage() {
 }
 
 function renderPrivacy() {
+  byId("history-backup").href = workspacePath + "/history-backup.json";
   byId("storage-folder").textContent = state.storage_folder || "Open the latest app to see the folder path.";
   byId("history-backup").hidden = !state.draft.name || !state.storage_folder;
   const hint = byId("backup-hint");
@@ -174,6 +187,12 @@ function renderJob() {
   byId("job-subtitle").textContent = draft.posting.employer || "Start with the full job posting.";
   byId("posting-summary").textContent = hasPosting ? "Edit posting text" : "Paste or drop a job posting";
   byId("open-review").hidden = !hasPosting;
+  byId("open-practice").hidden = state.practice !== false;
+  byId("new-application-box").hidden = state.practice === undefined || (!hasPosting && !state.practice);
+  byId("new-application-title").textContent = state.practice ? "Restart the practice application" : "Start a new application";
+  byId("start-application").textContent = state.practice ? "Reset the practice application" : "Start with a blank posting";
+  byId("keep-selection-label").hidden = Boolean(state.practice);
+  if (state.practice) byId("new-application-note").textContent = "Start over with the fictional posting and history.";
   byId("job-work").hidden = !hasPosting;
   byId("copy-terms").disabled = !Object.keys(draft.links).length;
 
@@ -266,7 +285,8 @@ function renderTerm(term) {
   controls.append(submit, button("Add experience", "secondary", () => {
     termForNewFact = term.id;
     activeFact = undefined;
-    activeRole = drafts.roles[0]?.id;
+    activeRole = drafts.roles[0]?.id || drafts.projects?.[0]?.id;
+    editingProject = Boolean(activeRole && !drafts.roles.length);
     fillRoleForm();
     fillFactForm();
     navigate("history");
@@ -303,18 +323,29 @@ function renderHistory() {
   const roles = byId("role-list");
   roles.replaceChildren();
   if (!order.length) roles.append(node("p", "Add a role and something you did there.", "hint"));
-  for (const role of order) {
-    roles.append(rowButton(role.title, [role.organization, role.start + " – " + (role.end || "Present")].join(" · "),
-                          role.id === activeRole, () => {
-      activeRole = role.id;
-      activeFact = undefined;
-      fillRoleForm();
-      fillFactForm();
-      renderHistory();
-    }));
-  }
-  const role = draft.roles.find(item => item.id === activeRole);
-  byId("role-form-title").textContent = role ? "Edit role" : "Add a role";
+  const projects = byId("project-list");
+  projects.replaceChildren();
+  const selectSubject = (subject, project) => {
+    activeRole = subject.id;
+    activeFact = undefined;
+    editingProject = project;
+    fillRoleForm();
+    fillFactForm();
+    renderHistory();
+  };
+  for (const role of order) roles.append(rowButton(role.title,
+    [role.organization, role.start + " – " + (role.end || "Present")].join(" · "),
+    role.id === activeRole, () => selectSubject(role, false)));
+  for (const project of draft.projects || []) projects.append(rowButton(project.title,
+    project.kind === "community" ? "Community work" : "Project", project.id === activeRole,
+    () => selectSubject(project, true)));
+  if (!projects.children.length) projects.append(node("p", "Add work you want to show outside your job history.", "hint"));
+  const role = (editingProject ? draft.projects || [] : draft.roles).find(item => item.id === activeRole);
+  const title = editingProject ? "project" : "role";
+  byId("role-form-title").textContent = role ? "Edit " + title : "Add a " + title;
+  byId("subject-title-label").textContent = editingProject ? "Project title" : "Role title";
+  byId("save-role").textContent = "Save " + title;
+  byId("remove-role").textContent = "Remove " + title;
   byId("remove-role").hidden = !role;
   byId("role-evidence").hidden = !role;
   byId("remove-fact").hidden = !activeFact;
@@ -343,17 +374,23 @@ function chooseFact(id, included) {
 }
 
 function fillRoleForm() {
-  const role = state.draft.roles.find(item => item.id === activeRole);
+  const role = (editingProject ? state.draft.projects || [] : state.draft.roles).find(item => item.id === activeRole);
   roleForm.reset();
   if (role) {
-    for (const field of ["title", "organization", "start", "end"]) roleForm.elements[field].value = role[field] || "";
+    for (const field of editingProject ? ["title", "kind", "url"] : ["title", "organization", "start", "end"]) {
+      roleForm.elements[field].value = role[field] || "";
+    }
   }
-  roleForm.elements.current.checked = Boolean(role && role.end === null);
+  for (const item of roleForm.querySelectorAll("[data-employment], [data-project]")) {
+    item.hidden = editingProject !== item.hasAttribute("data-project");
+    item.querySelector("input, select").disabled = item.hidden;
+  }
+  roleForm.elements.current.checked = Boolean(!editingProject && role && role.end === null);
   reflectCurrent();
 }
 
 function reflectCurrent() {
-  roleForm.elements.end.disabled = roleForm.elements.current.checked;
+  roleForm.elements.end.disabled = editingProject || roleForm.elements.current.checked;
 }
 
 function fillFactForm() {
@@ -365,6 +402,7 @@ function fillFactForm() {
 function fillIdentityForm() {
   identityForm.elements.name.value = state.draft.name;
   identityForm.elements.contacts.value = state.draft.contacts.join("\n");
+  identityForm.elements.portfolio.value = state.draft.portfolio || "";
 }
 
 function renderCredentials() {
@@ -475,7 +513,7 @@ function gateForm(term) {
 }
 
 function filePath(stage, id, format) {
-  return ["/files", stage, id, format].join("/");
+  return workspacePath + ["/files", stage, id, format].join("/");
 }
 
 function reviewList(title, bullets, parent) {
@@ -494,8 +532,13 @@ function saveLayout(order, focusSection) {
   });
 }
 
+function layoutOrder(draft) {
+  const order = draft.section_order || defaultSections;
+  return draft.projects?.length && !order.includes("projects") ? [...order, "projects"] : order;
+}
+
 function moveSection(section, position) {
-  const order = [...state.draft.section_order];
+  const order = [...layoutOrder(state.draft)];
   const source = order.indexOf(section);
   if (source < 0 || position < 0 || position >= order.length || source === position) return;
   order.splice(source, 1);
@@ -509,15 +552,17 @@ function renderLayout(draft) {
   box.hidden = !draft.section_order;
   list.replaceChildren();
   if (box.hidden) return;
-  for (const [index, section] of draft.section_order.entries()) {
+  const order = layoutOrder(draft);
+  for (const [index, section] of order.entries()) {
     const row = node("li");
     row.id = "layout-" + section;
     row.draggable = true;
     const name = node("div");
     name.append(node("strong", sectionNames[section]));
-    const present = section === "experience" ? Boolean(draft.selected.length) : draft.credentials.some(
-      item => item.kind === section && draft.selected_credentials.includes(item.id),
-    );
+    const present = section === "experience" || section === "projects"
+      ? (section === "experience" ? draft.roles : draft.projects || []).some(
+        subject => draft.facts.some(fact => fact.role_id === subject.id && draft.selected.includes(fact.id)))
+      : draft.credentials.some(item => item.kind === section && draft.selected_credentials.includes(item.id));
     if (!present) name.append(node("span", "— empty", "hint"));
     const actions = node("div", undefined, "actions");
     const up = button("Move up", "quiet", () => moveSection(section, index - 1));
@@ -525,7 +570,7 @@ function renderLayout(draft) {
     up.setAttribute("aria-label", "Move " + sectionNames[section] + " up");
     down.setAttribute("aria-label", "Move " + sectionNames[section] + " down");
     up.disabled = index === 0;
-    down.disabled = index === draft.section_order.length - 1;
+    down.disabled = index === order.length - 1;
     actions.append(up, down);
     row.append(name, actions);
     row.addEventListener("dragstart", event => {
@@ -558,27 +603,72 @@ function renderLayout(draft) {
 
 function renderWorkingResume(left, draft) {
   left.append(node("p", "Working draft", "caption"), node("h2", draft.name || "Your name", "sheet-heading"));
-  if (draft.contacts.length) left.append(node("p", draft.contacts.join(" / "), "muted"));
+  const contacts = [...new Set([...draft.contacts, draft.portfolio].filter(Boolean))];
+  if (contacts.length) left.append(node("p", contacts.join(" / "), "muted"));
   if (!draft.selected.length) left.append(node("p", "Choose a résumé bullet from the keyword bank or Career history.", "hint"));
-  for (const kind of draft.section_order || defaultSections) {
-    if (kind !== "experience") {
+  for (const kind of layoutOrder(draft)) {
+    if (kind !== "experience" && kind !== "projects") {
       const credentials = draft.credentials.filter(item => item.kind === kind && draft.selected_credentials.includes(item.id));
       reviewList(sectionNames[kind], credentials.map(item => item.text), left);
       continue;
     }
-    if (draft.selected.length) left.append(node("h3", "Experience"));
-    for (const role of sortedRoles(draft.roles)) {
-      const facts = draft.facts.filter(fact => fact.role_id === role.id && draft.selected.includes(fact.id));
-      if (!facts.length) continue;
-      const entry = node("div", undefined, "resume-role");
-      entry.append(node("h3", role.title),
-                   node("p", role.organization + " · " + role.start + " – " + (role.end || "Present"), "hint"));
-      const list = node("ul");
-      list.append(...facts.map(fact => node("li", state.fact_text[fact.id])));
-      entry.append(list);
-      left.append(entry);
+    const projects = draft.projects || [];
+    const chosen = draft.selected.map(id => draft.facts.find(fact => fact.id === id));
+    const groups = kind === "experience" ? [["Experience", sortedRoles(draft.roles)]] :
+      [...new Set(chosen.map(fact => projects.find(item => item.id === fact.role_id)?.kind).filter(Boolean))].map(group => [
+        group === "project" ? "Selected Projects" : "Community Work",
+        [...new Set(chosen.map(fact => projects.find(item => item.id === fact.role_id && item.kind === group)).filter(Boolean))],
+      ]);
+    for (const [heading, subjects] of groups) {
+      const visible = subjects.filter(subject => chosen.some(fact => fact.role_id === subject.id));
+      if (!visible.length) continue;
+      left.append(node("h3", heading));
+      for (const role of visible) {
+        const entry = node("div", undefined, "resume-role");
+        entry.append(node("h3", role.title));
+        if (kind === "experience") entry.append(node("p", role.organization + " · " + role.start + " – " + (role.end || "Present"), "hint"));
+        else if (role.url) entry.append(node("p", role.url, "hint"));
+        const list = node("ul");
+        list.append(...chosen.filter(fact => fact.role_id === role.id).map(fact => node("li", state.fact_text[fact.id])));
+        entry.append(list);
+        left.append(entry);
+      }
     }
   }
+}
+
+function renderPageFit(right, draft, review) {
+  right.append(node("h2", "Your résumé is too long"),
+    node("p", "The PDF needs " + review.pdf_pages + " pages. Your limit is " + review.page_limit + ". Your choices are still saved."));
+  if (review.pdf_pages === 2 && review.page_limit === 1) {
+    right.append(button("Use two pages", "secondary", () => save(next => {
+      next.page_limit = 2;
+    }, "Two-page limit saved. Make a new preview to check it.")));
+  }
+  const form = node("form");
+  form.append(node("p", "Uncheck anything you can leave out of this résumé. It will stay in Career history."));
+  const toggles = (ids, text) => ids.map(id => {
+    const [wrapper, input] = toggleGroup(text(id), true);
+    form.append(wrapper);
+    return [id, input];
+  });
+  const bullets = toggles(draft.selected, id => state.fact_text[id]);
+  const credentials = toggles(draft.selected_credentials, id => draft.credentials.find(item => item.id === id).text);
+  const submit = node("button", "Save shorter selection", "primary");
+  submit.type = "submit";
+  form.append(submit);
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    if ([...bullets, ...credentials].every(([,input]) => input.checked)) {
+      showFeedback("Uncheck at least one item to shorten the résumé.", true);
+      return;
+    }
+    save(next => {
+      next.selected = bullets.filter(([,input]) => input.checked).map(([id]) => id);
+      next.selected_credentials = credentials.filter(([,input]) => input.checked).map(([id]) => id);
+    }, "Shorter selection saved. Make a new preview to check the page count.");
+  });
+  right.append(form);
 }
 
 function renderReview() {
@@ -634,6 +724,10 @@ function renderReview() {
   }
 
   renderWorkingResume(left, draft);
+  if (review?.state === "too_long") {
+    renderPageFit(right, draft, review);
+    return;
+  }
   right.append(node("h2", "Before making a preview"));
   if (["unavailable", "release_unverified"].includes(review?.state)) {
     right.append(node("p", "The retained review cannot verify. Check the local sources or change a draft input to start a fresh review.", "notice warning"));
@@ -665,7 +759,10 @@ function renderReview() {
     perform(() => request("/api/preview", {
       version: state.version, reviewed_job: reviewedJob.checked,
       reviewed_evidence: reviewedEvidence.checked, reviewed_eligibility: reviewedEligibility.checked,
-    }), "Preview generated. Inspect both files before approving the export.", "Preparing the exact preview…");
+    }), "", "Preparing the exact preview…").then(saved => {
+      if (saved) showFeedback(state.review?.state === "too_long" ? "Shorten the selection or adjust the page limit below."
+        : "Preview generated. Inspect both files before approving the export.");
+    });
   });
   right.append(form);
 }
@@ -686,8 +783,25 @@ for (const control of document.querySelectorAll("[data-page]")) {
   control.addEventListener("click", () => navigate(control.dataset.page));
 }
 byId("open-review").addEventListener("click", () => navigate("review"));
-byId("experience-first").addEventListener("click", () => saveLayout(["experience", "education", "licensure"]));
-byId("licenses-first").addEventListener("click", () => saveLayout(defaultSections));
+function layoutPreset(order) {
+  saveLayout(layoutOrder(state.draft).includes("projects") ? [...order, "projects"] : order);
+}
+byId("experience-first").addEventListener("click", () => layoutPreset(["experience", "education", "licensure"]));
+byId("licenses-first").addEventListener("click", () => layoutPreset(defaultSections));
+byId("new-application-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const success = await perform(() => request("/api/new-application", {
+    version: state.version, keep_selection: form.elements.keep_selection.checked,
+  }), state.practice ? "The practice application is ready again." : "New application started. Your history is ready to reuse.");
+  if (!success) return;
+  form.reset();
+  byId("new-application-box").open = false;
+  activeTerm = termForNewFact = undefined;
+  byId("keyword-filter").value = "";
+  fillPostingForm();
+  if (!state.practice) postingForm.elements.title.focus();
+});
 postingForm.addEventListener("submit", event => {
   event.preventDefault();
   const posting = Object.fromEntries(new FormData(postingForm));
@@ -734,9 +848,10 @@ identityForm.addEventListener("submit", event => {
   save(draft => {
     draft.name = identityForm.elements.name.value.trim();
     draft.contacts = identityForm.elements.contacts.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    if (state.practice !== undefined) draft.portfolio = identityForm.elements.portfolio.value.trim() || null;
   }, "Contact details saved.");
 });
-byId("history-file").addEventListener("change", async event => {
+async function readJSONFile(event, field, message) {
   const file = event.target.files[0];
   if (!file) return;
   if (!file.name.toLowerCase().endsWith(".json") || file.size > 3500000) {
@@ -744,10 +859,64 @@ byId("history-file").addEventListener("change", async event => {
     return;
   }
   try {
-    historyImportForm.elements.profile.value = await file.text();
-    showFeedback("JSON loaded. Select Import history to add it to this workspace.");
+    field.value = await file.text();
+    showFeedback(message);
   } catch {
     showFeedback("Could not read that JSON file.", true);
+  }
+}
+byId("history-file").addEventListener("change", event => readJSONFile(event, historyImportForm.elements.profile,
+  "JSON loaded. Select Import history to add it to this workspace."));
+byId("proposal-file").addEventListener("change", event => readJSONFile(event, proposalForm.elements.proposal,
+  "JSON loaded. Select Review suggestions to inspect the proposed changes."));
+function closeProposalReview() {
+  reviewedProposal = undefined;
+  byId("proposal-review").hidden = true;
+}
+proposalForm.elements.proposal.addEventListener("input", closeProposalReview);
+byId("proposal-file").addEventListener("change", closeProposalReview);
+proposalForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (busy) return;
+  closeProposalReview();
+  let proposal;
+  try {
+    proposal = JSON.parse(proposalForm.elements.proposal.value.replace(/^\uFEFF/, ""));
+    busy = true;
+    const report = await request("/api/proposal/check", { version: state.version, proposal });
+    reviewedProposal = { proposal, version: state.version, proposal_version: report.version };
+    const list = byId("proposal-list");
+    list.replaceChildren();
+    for (const [index, row] of report.rows.entries()) {
+      const entry = node("section", undefined, "fact-row");
+      entry.append(node("h3", row.title), node("p", row.details), node("p", row.source_label, "caption"),
+                   node("blockquote", row.source_quote));
+      if (row.error) entry.append(node("p", row.error, "notice warning"));
+      else {
+        const [wrapper, input] = toggleGroup("Add suggestion " + (index + 1));
+        input.name = "rows";
+        input.value = String(index);
+        entry.append(wrapper);
+      }
+      list.append(entry);
+    }
+    byId("proposal-review").hidden = false;
+    showFeedback("Review each change and its quoted source below.");
+  } catch (error) {
+    showFeedback(error instanceof SyntaxError ? "The suggestions file is not valid JSON." : error.message, true);
+  } finally {
+    busy = false;
+  }
+});
+byId("proposal-review").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!reviewedProposal) return;
+  const rows = new FormData(event.currentTarget).getAll("rows").map(Number);
+  if (!rows.length) { showFeedback("Check at least one suggestion to add.", true); return; }
+  if (await perform(() => request("/api/proposal/accept", { ...reviewedProposal, rows }),
+    "Suggestions added to the draft. Review them before making your preview.")) {
+    closeProposalReview();
+    proposalForm.reset();
   }
 });
 historyImportForm.addEventListener("submit", async event => {
@@ -767,31 +936,50 @@ historyImportForm.addEventListener("submit", async event => {
   fillIdentityForm();
   if (!activeRole) {
     activeRole = sortedRoles(state.draft.roles)[0]?.id;
+    if (!activeRole && state.draft.projects?.length) {
+      activeRole = state.draft.projects[0].id;
+      editingProject = true;
+    }
     fillRoleForm();
     fillFactForm();
   }
   renderHistory();
 });
-byId("new-role").addEventListener("click", () => {
-  activeRole = activeFact = undefined;
-  fillRoleForm();
-  fillFactForm();
-  renderHistory();
-  roleForm.elements.title.focus();
-});
+for (const [id, project] of [["new-role", false], ["new-project", true]]) {
+  byId(id).addEventListener("click", () => {
+    editingProject = project;
+    activeRole = activeFact = undefined;
+    fillRoleForm();
+    fillFactForm();
+    renderHistory();
+    roleForm.elements.title.focus();
+  });
+}
 roleForm.elements.current.addEventListener("change", reflectCurrent);
 roleForm.addEventListener("submit", event => {
   event.preventDefault();
   const id = activeRole || crypto.randomUUID();
   const data = Object.fromEntries(new FormData(roleForm));
-  const values = { id, title: data.title.trim(), organization: data.organization.trim(),
-    start: data.start.trim(), end: roleForm.elements.current.checked ? null : data.end.trim() };
+  const title = data.title.trim();
+  const values = editingProject ? { id, title, kind: data.kind, url: data.url.trim() || null } :
+    { id, title, organization: data.organization.trim(), start: data.start.trim(),
+      end: roleForm.elements.current.checked ? null : data.end.trim() };
+  const collection = editingProject ? "projects" : "roles";
+  const item = editingProject ? "Project" : "Role";
   const adding = !activeRole;
   save(draft => {
-    const old = draft.roles.findIndex(role => role.id === id);
-    if (old === -1) draft.roles.push(values);
-    else draft.roles[old] = values;
-  }, adding ? "Role saved. Add a bullet to use it in your résumé." : "Role saved.").then(saved => {
+    draft[collection] ||= [];
+    const old = draft[collection].findIndex(role => role.id === id);
+    if (old === -1) draft[collection].push(values);
+    else {
+      const prior = draft[collection][old];
+      draft[collection][old] = values;
+      if (JSON.stringify(prior) !== JSON.stringify(values)) {
+        const changed = new Set(draft.facts.filter(fact => fact.role_id === id).map(fact => fact.id));
+        for (const [key, answer] of Object.entries(draft.gates)) if (changed.has(answer.reference)) delete draft.gates[key];
+      }
+    }
+  }, item + (adding ? " saved. Add a bullet to use it in your résumé." : " saved.")).then(saved => {
     if (!saved) return;
     activeRole = id;
     fillRoleForm();
@@ -801,14 +989,16 @@ roleForm.addEventListener("submit", event => {
   });
 });
 byId("remove-role").addEventListener("click", () => {
-  if (!activeRole || !confirm("Remove this role and all of its evidence bullets?")) return;
+  const title = editingProject ? "project" : "role";
+  const collection = editingProject ? "projects" : "roles";
+  if (!activeRole || !confirm("Remove this " + title + " and all of its résumé bullets?")) return;
   const id = activeRole;
   save(draft => {
     const removed = new Set(draft.facts.filter(item => item.role_id === id).map(item => item.id));
-    draft.roles = draft.roles.filter(item => item.id !== id);
+    draft[collection] = draft[collection].filter(item => item.id !== id);
     draft.facts = draft.facts.filter(item => !removed.has(item.id));
     pruneFacts(draft, removed);
-  }, "Role removed.").then(saved => {
+  }, editingProject ? "Project removed." : "Role removed.").then(saved => {
     if (!saved) return;
     activeRole = activeFact = undefined;
     fillRoleForm();
@@ -867,10 +1057,14 @@ byId("page-limit").addEventListener("change", event => {
   save(draft => { draft.page_limit = value; }, "Page limit saved.");
 });
 
-request("/api/state").then(response => {
-  state = response;
+function fillPostingForm() {
   for (const [field, value] of Object.entries(state.draft.posting)) postingForm.elements[field].value = value;
   byId("posting-box").open = !state.draft.posting.text;
+}
+
+request("/api/state").then(response => {
+  state = response;
+  fillPostingForm();
   fillIdentityForm();
   activeRole = sortedRoles(state.draft.roles)[0]?.id;
   fillRoleForm();

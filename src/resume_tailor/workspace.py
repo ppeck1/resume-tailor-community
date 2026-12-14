@@ -11,7 +11,8 @@ from pydantic import Field, StringConstraints, model_validator
 
 from .contracts import (
     Candidate, Contract, Credential, EligibilityDisposition, EligibilityReview, Evidence, FinalCoverage,
-    Id, Identity, IntakeReview, JobProfile, Kind, Line, Request, Requirement, Role, Source, subject_fields,
+    Id, Identity, IntakeReview, JobProfile, Kind, Line, Request, Requirement, Role, Source, WorkSample,
+    public_work_url, subject_fields,
 )
 from .eligibility import _credential_kind
 from .intake import analyze, findings
@@ -20,7 +21,7 @@ from .pipeline import (
     assess, check_eligibility, create_build, digest, encoded, load, preview, release, write_json,
 )
 from .qualification import education_alternatives, federal_reasons
-from .render import DEFAULT_SECTION_ORDER, validate_section_order
+from .render import DEFAULT_SECTION_ORDER, PageLimitExceeded, validate_section_order
 from .review_draft import ReviewSelection
 
 LocalText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=400)]
@@ -67,6 +68,26 @@ class CareerRole(RoleDetails):
         return self
 
 
+class ProjectDetails(Contract):
+    title: Line
+    kind: Literal["project", "community"] = "project"
+    url: Line | None = None
+
+    @model_validator(mode="after")
+    def valid_url(self):
+        if self.url:
+            public_work_url(self.url)
+        return self
+
+
+class CareerProject(ProjectDetails):
+    id: Id
+
+    def record(self, locator: str) -> WorkSample:
+        return WorkSample(id=self.id, title=self.title, kind=self.kind, url=self.url,
+                          source_id="career", locator=locator)
+
+
 class EvidenceDetails(Contract):
     action: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=170)]
     tool: Annotated[str, StringConstraints(strip_whitespace=True, max_length=75)] = ""
@@ -99,12 +120,18 @@ class ImportedRole(RoleDetails):
     evidence: tuple[EvidenceDetails, ...] = Field(default=(), max_length=400)
 
 
+class ImportedProject(ProjectDetails):
+    evidence: tuple[EvidenceDetails, ...] = Field(default=(), max_length=400)
+
+
 class HistoryImport(Contract):
     schema_version: Literal[1]
     name: Line
     contacts: tuple[Line, ...] = Field(default=(), max_length=6)
     roles: tuple[ImportedRole, ...] = Field(default=(), max_length=100)
     credentials: tuple[CredentialDetails, ...] = Field(default=(), max_length=40)
+    projects: tuple[ImportedProject, ...] = Field(default=(), max_length=60)
+    portfolio: Line | None = None
 
 
 class GateAnswer(Contract):
@@ -120,6 +147,9 @@ class Draft(Contract):
     name: LocalText = ""
     contacts: tuple[Line, ...] = Field(default=(), max_length=6)
     roles: tuple[CareerRole, ...] = Field(default=(), max_length=100)
+    projects: tuple[CareerProject, ...] = Field(default=(), max_length=60)
+    portfolio: Line | None = None
+    application_id: Id | None = None
     facts: tuple[CareerFact, ...] = Field(default=(), max_length=400)
     credentials: tuple[CareerCredential, ...] = Field(default=(), max_length=40)
     links: dict[Id, Id] = Field(default_factory=dict, max_length=120)
@@ -134,19 +164,27 @@ class Draft(Contract):
     @property
     def version(self) -> str:
         # Default layouts share the exact version of pre-layout workspaces.
-        omit = {"section_order"} if self.section_order == DEFAULT_SECTION_ORDER else None
+        # Omit new, empty fields so old previews retain their original versions.
+        omit = {key for key in ("projects", "portfolio", "application_id") if not getattr(self, key)}
+        if self.section_order == DEFAULT_SECTION_ORDER:
+            omit.add("section_order")
         return digest(encoded(self.model_dump(mode="json", exclude=omit)))
 
     @model_validator(mode="after")
     def valid_references(self):
         validate_section_order(self.section_order)
-        roles = {role.id for role in self.roles}
+        subjects = (*self.roles, *self.projects)
+        roles = {role.id for role in subjects}
         facts = {fact.id for fact in self.facts}
         credentials = {record.id for record in self.credentials}
-        if (len(roles), len(facts), len(credentials)) != (len(self.roles), len(self.facts), len(self.credentials)):
+        if (len(roles), len(facts), len(credentials)) != (len(subjects), len(self.facts), len(self.credentials)):
             raise ValueError("Timeline records must have distinct IDs.")
         if any(fact.role_id not in roles for fact in self.facts):
-            raise ValueError("Every evidence bullet needs a timeline role.")
+            raise ValueError("Every résumé bullet needs a role or project.")
+        if self.portfolio:
+            public_work_url(self.portfolio)
+            if self.portfolio not in self.contacts and len(self.contacts) == 6:
+                raise ValueError("Use up to six contact lines, including the portfolio link.")
         if set(self.selected) - facts or set(self.links.values()) - facts:
             raise ValueError("A selected or linked evidence bullet is missing.")
         if set(self.selected_credentials) - credentials:
@@ -181,28 +219,38 @@ def merge_history(draft: Draft, incoming: HistoryImport) -> Draft:
     roles = {(role.title, role.organization, role.start, role.end): role for role in draft.roles}
     facts = {(fact.role_id, fact.action, fact.tool, fact.result) for fact in draft.facts}
     credentials = {(item.kind, item.text) for item in draft.credentials}
-    added_roles, added_facts, added_credentials = [], [], []
-    for entry in incoming.roles:
-        key = (entry.title, entry.organization, entry.start, entry.end)
-        role = roles.get(key)
-        if not role:
-            role = CareerRole(id=uuid4().hex, **entry.model_dump(exclude={"evidence"}))
-            roles[key] = role
-            added_roles.append(role)
+    projects = {(entry.title, entry.kind, entry.url): entry for entry in draft.projects}
+    added_facts, added_credentials = [], []
+
+    def add_bullets(subject_id, entry):
         for entry_fact in entry.evidence:
-            fact = CareerFact(id=uuid4().hex, role_id=role.id, **entry_fact.model_dump())
-            key_fact = (role.id, fact.action, fact.tool, fact.result)
+            fact = CareerFact(id=uuid4().hex, role_id=subject_id, **entry_fact.model_dump())
+            key_fact = (subject_id, fact.action, fact.tool, fact.result)
             if key_fact not in facts:
                 facts.add(key_fact)
                 added_facts.append(fact)
+
+    for entry in incoming.roles:
+        key = (entry.title, entry.organization, entry.start, entry.end)
+        if key not in roles:
+            roles[key] = CareerRole(id=uuid4().hex, **entry.model_dump(exclude={"evidence"}))
+        add_bullets(roles[key].id, entry)
+    for entry in incoming.projects:
+        key = (entry.title, entry.kind, entry.url)
+        if key not in projects:
+            projects[key] = CareerProject(id=uuid4().hex, **entry.model_dump(exclude={"evidence"}))
+        add_bullets(projects[key].id, entry)
     for entry in incoming.credentials:
         key = (entry.kind, entry.text)
         if key not in credentials:
             credentials.add(key)
             added_credentials.append(CareerCredential(id=uuid4().hex, **entry.model_dump()))
+    if draft.portfolio and incoming.portfolio and draft.portfolio != incoming.portfolio:
+        raise ValueError("This history has a different portfolio link. Review it in your contact details first.")
     return Draft.model_validate({
         **draft.model_dump(), "name": draft.name or incoming.name, "contacts": contacts,
-        "roles": (*draft.roles, *added_roles), "facts": (*draft.facts, *added_facts),
+        "roles": tuple(roles.values()), "projects": tuple(projects.values()),
+        "portfolio": draft.portfolio or incoming.portfolio, "facts": (*draft.facts, *added_facts),
         "credentials": (*draft.credentials, *added_credentials),
     })
 
@@ -277,7 +325,7 @@ def job_view(draft: Draft) -> dict:
 def candidate_bundle(draft: Draft, profile: JobProfile) -> tuple[Candidate, Identity, str]:
     lines = []
     roles, evidence, credentials = [], [], []
-    for role in draft.roles:
+    for role in (*draft.roles, *draft.projects):
         record = role.record(f"line {len(lines) + 1}")
         lines.append(" | ".join(subject_fields(record)))
         roles.append(record)
@@ -313,7 +361,8 @@ def candidate_bundle(draft: Draft, profile: JobProfile) -> tuple[Candidate, Iden
     source = "\n".join(lines) + "\n"
     candidate = Candidate(schema_version="0.1", id="local-candidate", roles=tuple(roles), evidence=tuple(evidence),
                           credentials=tuple(credentials), sources=(Source(id="career", sha256=digest(source.encode())),))
-    return candidate, Identity(candidate_id=candidate.id, name=draft.name, contacts=draft.contacts), source
+    contacts = (*draft.contacts, draft.portfolio) if draft.portfolio and draft.portfolio not in draft.contacts else draft.contacts
+    return candidate, Identity(candidate_id=candidate.id, name=draft.name, contacts=contacts), source
 
 
 def eligibility_review(draft: Draft, profile: JobProfile, actor: str, confirmed: bool) -> EligibilityReview:
@@ -342,9 +391,10 @@ def eligibility_review(draft: Draft, profile: JobProfile, actor: str, confirmed:
 
 
 class Workspace:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, *, practice: bool = False):
         self.root = root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
+        self.practice = practice
 
     def draft(self) -> Draft:
         path = self.root / "draft.json"
@@ -367,7 +417,24 @@ class Workspace:
                                      start=role.start, end=role.end, evidence=tuple(by_role[role.id]))
                         for role in draft.roles),
             credentials=tuple(CredentialDetails(kind=item.kind, text=item.text) for item in draft.credentials),
+            projects=tuple(ImportedProject(title=project.title, kind=project.kind, url=project.url,
+                                           evidence=tuple(by_role[project.id])) for project in draft.projects),
+            portfolio=draft.portfolio,
         )
+
+    def start_application(self, version: str, keep_selection: bool = False) -> dict:
+        current = self.require_version(version)
+        if self.practice:
+            from .practice import practice_draft
+            _save(self.root / "draft.json", practice_draft())
+            return self.state()
+        draft = current.model_copy(update={
+            "posting": Posting(), "application_id": uuid4().hex,
+            "selected": current.selected if keep_selection else (),
+            "selected_credentials": current.selected_credentials if keep_selection else (),
+            "links": {}, "gates": {}, "classifications": {}, "manual_terms": (),
+        })
+        return self.save(version, draft)
 
     def save(self, version: str, updated: Draft) -> dict:
         current = self.require_version(version)
@@ -403,6 +470,7 @@ class Workspace:
             "job": job_view(draft), "review": self.review_state(draft),
             "fact_text": {fact.id: fact.claim() for fact in draft.facts},
             "storage_folder": str(self.root),
+            "practice": self.practice,
         }
 
     def review_state(self, draft: Draft) -> dict | None:
@@ -415,6 +483,9 @@ class Workspace:
                 return {"id": run.build.name, "state": status}
             folder = run.target / "preview"
             if not folder.is_dir():
+                fit = run.folder / "page-fit.json"
+                if fit.is_file():
+                    return {"state": "too_long", **json.loads(fit.read_bytes())}
                 return None
             manifest = run.check_preview(run.stamp(run.eligible_candidate()))
             final = load(FinalCoverage, folder / "final-coverage.json")
@@ -486,8 +557,14 @@ class Workspace:
             _save(proof, gate_review)
             run.save("eligibility", actor, version=run.eligibility_scope(candidate, stamp),
                      review=gate_review.model_dump(mode="json"))
-            preview(run.target, [], None, proof, included_evidence_ids=run.selection.evidence_ids,
-                    selected_credential_ids=run.selection.credential_ids, section_order=draft.section_order)
+            section_order = draft.section_order
+            if draft.projects and "projects" not in section_order:
+                section_order = (*section_order, "projects")
+            try:
+                preview(run.target, [], None, proof, included_evidence_ids=run.selection.evidence_ids,
+                        selected_credential_ids=run.selection.credential_ids, section_order=section_order)
+            except PageLimitExceeded as error:
+                _save(run.folder / "page-fit.json", {"pdf_pages": error.pages, "page_limit": error.limit})
         return self.state()
 
     def publish(self, decision: ReleaseConfirmation) -> dict:

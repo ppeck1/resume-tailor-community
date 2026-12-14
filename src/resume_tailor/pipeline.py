@@ -30,6 +30,7 @@ from .render import (
 
 POLICY_VERSION = "private_sector_general@0.2"
 EMPLOYMENT_ORDER = "current_then_end_date"
+AUTO_SELECTION_CHARS_PER_PAGE = 1050
 WEIGHTS = {"required": 10, "preferred": 5, "responsibility": 4}
 INPUT_FILES = [
     "request.json", "candidate.json", "identity.json", "job-source.txt", "job-snapshot.json", "job-profile.json",
@@ -366,7 +367,7 @@ def compose(
     credentials = tuple(item for item in candidate.credentials if item.id in verified_credential_ids)
     credential_cost = sum(len(item.text) + 35 for item in credentials) + 35 * len({item.kind for item in credentials})
     # Exact operator selections use the rendered page limit and layout review.
-    remaining = float("inf") if exact_selection else page_limit * 1050 - credential_cost
+    remaining = float("inf") if exact_selection else page_limit * AUTO_SELECTION_CHARS_PER_PAGE - credential_cost
     role_ids: set[str] = set()
     used_text: set[str] = set()
     roles = {role.id: role for role in candidate.roles}
@@ -464,6 +465,15 @@ def default_bold_font() -> Path | None:
     return bold if bold.is_file() else None
 
 
+def pdf_font_path(font: Path | None) -> Path:
+    path = font if font is not None else default_font()
+    if not path.is_file():
+        if font is None:
+            raise ValueError("Arial is missing. Install it on Windows or use the CLI with --pdf-font and a TrueType font.")
+        raise ValueError("The --pdf-font file was not found. Choose an existing TrueType font.")
+    return path
+
+
 def preview(
     build: Path, accepted_gaps: list[str], font: Path | None, eligibility_path: Path | None = None,
     *, included_evidence_ids: tuple[str, ...] = (), selected_credential_ids: tuple[str, ...] | None = None,
@@ -505,9 +515,7 @@ def preview(
         filenames = PREVIEW_FILES.copy()
         checks = {"claim_fidelity": "verbatim approved evidence", "docx_layout": "not requested"}
         if "pdf" in request.formats:
-            font_path = font or default_font()
-            if font is None and not font_path.is_file():
-                raise ValueError("the default PDF font is unavailable. Use --pdf-font with a local TrueType font")
+            font_path = pdf_font_path(font)
             font_bytes = font_path.read_bytes()
             font_sha = digest(font_bytes)
             local_font = stage / "render-font.ttf"

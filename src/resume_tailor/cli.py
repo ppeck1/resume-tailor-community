@@ -13,9 +13,10 @@ from .pipeline import (
     approve_job, create_build, digest, encoded, intake_audit, load, manual_federal_reasons, preview, release, revise, verify_release,
     write_json,
 )
-from .registry import EvidenceRegistry, registry_input_versions
-from .review_draft import review_draft
+from .registry import EvidenceRegistry, SourceBinding, registry_input_versions, source_bytes
+from .review_draft import ReviewSelection, review_draft
 from .intake import qualification_routes, review_groups
+from .preflight import doctor, locate_source
 from .qualification import education_alternatives
 from .operator_review import prepare_review, print_queue, queue, run_review, verified_status
 
@@ -207,6 +208,22 @@ def parser() -> argparse.ArgumentParser:
     status = commands.add_parser("status", help="show the build stage and next action without exposing resume text")
     status.add_argument("--build", type=Path, required=True)
 
+    builds = commands.add_parser("builds", help="list builds immediately inside an output folder")
+    builds.add_argument("--output-root", type=Path, default=Path("outputs"))
+
+    preflight = commands.add_parser("doctor", help="check a local bundle and its sources before building")
+    preflight.add_argument("--candidate", type=Path, required=True)
+    preflight.add_argument("--identity", type=Path, required=True)
+    bindings = preflight.add_mutually_exclusive_group(required=True)
+    bindings.add_argument("--selection", type=Path, help="use the selection's relative source paths")
+    bindings.add_argument("--registry", type=Path, help="use the registry's relative source paths")
+
+    locate = commands.add_parser("locate", help="find the line spans for a quote in a retained source")
+    locate.add_argument("--source", type=Path, required=True)
+    quotes = locate.add_mutually_exclusive_group(required=True)
+    quotes.add_argument("--quote")
+    quotes.add_argument("--quote-file", type=Path, help="read the quote from a local UTF-8 file")
+
     prepare = commands.add_parser("prepare-review", help="stage one operator review from local proposals")
     prepare.add_argument("--build", type=Path, required=True)
     for flag in ("profile", "candidate", "selection", "eligibility", "intake-review", "draft"):
@@ -218,7 +235,7 @@ def parser() -> argparse.ArgumentParser:
 
     schemas = commands.add_parser("schemas", help="write JSON Schema 2020-12 stage contracts")
     schemas.add_argument("--output", type=Path, required=True)
-    for command in (build, revision, check, status, candidate, draft, prepare):
+    for command in (build, revision, check, status, candidate, draft, prepare, builds, preflight, locate):
         command.add_argument("--json", action="store_true", help="emit a structured result for local automation")
     return cli
 
@@ -281,6 +298,64 @@ def main(argv: list[str] | None = None) -> int:
                     print_queue(outcome)
             case "status":
                 show_status(args.build, machine)
+            case "builds":
+                if not args.output_root.is_dir():
+                    raise ValueError("Choose an existing --output-root folder.")
+                rows = []
+                for folder in sorted(args.output_root.iterdir()):
+                    if folder.is_symlink() or not (folder / "request.json").is_file():
+                        continue
+                    try:
+                        status = build_status(folder)
+                        rows.append({key: status[key] for key in ("build_id", "state", "next_action")})
+                    except (OSError, ValueError, KeyError):
+                        rows.append({"build_id": folder.name, "state": "unavailable", "next_action": "check_local_files"})
+                if machine:
+                    json_output({"builds": rows})
+                elif not rows:
+                    print("No builds in this folder.")
+                else:
+                    for row in rows:
+                        print(f"{row['build_id']}  {row['state']}  {row['next_action']}")
+            case "doctor":
+                registry_candidate = None
+                if args.selection:
+                    selection = load(ReviewSelection, args.selection)
+                    bindings = {key: SourceBinding(path=path, kind="retained_text")
+                                for key, path in selection.sources.items()}
+                else:
+                    registry = load(EvidenceRegistry, args.registry)
+                    bindings, registry_candidate = registry.sources, registry.candidate_id
+                result = doctor(load(Candidate, args.candidate), load(Identity, args.identity),
+                                (args.selection or args.registry).resolve().parent, bindings, registry_candidate)
+                if machine:
+                    json_output(result)
+                else:
+                    print(f"Checked {result['sources_checked']} sources and {result['locators_checked']} locators.")
+                    for finding in result["findings"]:
+                        context = " / ".join(finding[key] for key in ("id", "source_id", "locator") if key in finding)
+                        prefix = f"{context}: " if context else ""
+                        print(prefix + finding["message"])
+                    if not result["findings"]:
+                        print("The source checks passed. The bundle is ready for human review.")
+                if result["findings"]:
+                    return 1
+            case "locate":
+                quote = (source_bytes(args.quote_file, "quote file").decode("utf-8-sig")
+                         if args.quote_file else args.quote)
+                result = locate_source(args.source, quote)
+                if machine:
+                    json_output(result)
+                else:
+                    if not result["locators"]:
+                        print("The quote does not appear in this source with the same wording.")
+                    elif result["state"] == "ambiguous":
+                        print("The quote appears in more than one span. Review the source before choosing one.")
+                    for locator in result["locators"]:
+                        print(locator)
+                    print(result["sha256"])
+                if result["state"] != "found":
+                    return 1
             case "verify-release":
                 build = args.build
                 if (build / "operator-review" / "plan.json").is_file():

@@ -2,6 +2,7 @@
   "schema_version": 1,
   "name": "Morgan Example",
   "contacts": ["morgan@example.test", "Example City, OH"],
+  "portfolio": "https://example.org/morgan",
   "roles": [
     {
       "title": "Inventory Assistant",
@@ -32,6 +33,14 @@
           "tool": "Zendesk"
         }
       ]
+    }
+  ],
+  "projects": [
+    {
+      "title": "Stockroom Checklist",
+      "kind": "project",
+      "url": "https://example.org/checklist",
+      "evidence": [{"action": "Created a checklist for weekly stockroom counts"}]
     }
   ],
   "credentials": [

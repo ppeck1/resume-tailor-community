@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "suggestions": [
+    {
+      "type": "bullet",
+      "subject_title": "Inventory Assistant",
+      "organization": "Fictional Harbor Supply",
+      "bullet": {
+        "action": "Reconciled receiving records",
+        "tool": "a shared spreadsheet",
+        "result": "helping the team identify missing deliveries"
+      },
+      "source_label": "Fictional work notes, line 3",
+      "source_quote": "I reconciled receiving records in a shared spreadsheet to identify missing deliveries."
+    },
+    {
+      "type": "requirement",
+      "quote": "Experience with SQL.",
+      "kind": "preferred"
+    },
+    {
+      "type": "match",
+      "quote": "Prepare weekly inventory reports in Excel.",
+      "saved_bullet": "Prepared weekly inventory reports using Excel, helping the team spot stock discrepancies."
+    }
+  ]
+}

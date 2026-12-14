@@ -112,7 +112,9 @@ def test_bulk_history_merge_leaves_application_and_selection_intact(tmp_path):
     assert [role["title"] for role in draft["roles"]] == ["Inventory Assistant", "Inventory Assistant", "Customer Support Lead"]
     for field in ("posting", "links", "selected", "gates", "selected_credentials"):
         assert draft[field] == initial["draft"][field]
-    assert len(draft["facts"]) == 4 and len(draft["credentials"]) == 1
+    assert len(draft["facts"]) == 5 and len(draft["credentials"]) == 1
+    assert draft["projects"][0]["title"] == "Stockroom Checklist"
+    assert draft["portfolio"] == "https://example.org/morgan"
     assert workspace.import_history(result["version"], profile) == result
     with pytest.raises(ValueError, match="different name"):
         workspace.import_history(result["version"], profile.model_copy(update={"name": "Other Example"}))
@@ -145,7 +147,9 @@ def test_layout_order_survives_release_and_layout_changes_need_a_new_preview(tmp
     workspace = Workspace(tmp_path)
     sample(workspace)
     original = workspace.draft()
-    assert original.version == digest(encoded(original.model_dump(mode="json", exclude={"section_order"})))
+    assert original.version == digest(encoded(original.model_dump(
+        mode="json", exclude={"section_order", "projects", "portfolio", "application_id"},
+    )))
     backup = workspace.history_backup()
     assert [role.title for role in backup.roles] == ["Inventory Assistant"]
     assert backup.roles[0].evidence[0].tool == "Excel"
@@ -237,7 +241,127 @@ def test_local_http_session_checks(tmp_path):
             assert response.status == 200 and "attachment" in response.getheader("Content-Disposition")
             backup = HistoryImport.model_validate_json(response.read())
             assert backup.name == "Morgan Example" and len(backup.roles) == 2
+            assert backup.projects[0].title == "Stockroom Checklist"
+            client.request("GET", "/practice/api/state")
+            response = client.getresponse()
+            assert response.status == 200
+            practice = json.loads(response.read())
+            assert practice["practice"] and practice["draft"]["posting"]["employer"] == "Fictional Northfield Co-op"
+            client.request("POST", "/practice/api/new-application", body=json.dumps({"version": imported["version"]}),
+                           headers=headers)
+            response = client.getresponse()
+            assert response.status == 400
+            response.read()
+            client.request("GET", "/api/state")
+            response = client.getresponse()
+            assert response.status == 200 and json.loads(response.read()) == imported
         finally:
             client.close()
             server.shutdown()
             worker.join(timeout=3)
+
+
+def test_start_application_keeps_history_but_resets_posting_and_review(tmp_path):
+    workspace = Workspace(tmp_path)
+    original = sample(workspace)
+    empty = workspace.start_application(original["version"])
+    assert not empty["review"] and not empty["draft"]["posting"]["text"]
+    assert not any(empty["draft"][key] for key in ("gates", "links", "selected", "classifications"))
+    assert empty["draft"]["facts"] == original["draft"]["facts"]
+    draft = workspace.draft()
+    workspace.save(draft.version, Draft.model_validate({**draft.model_dump(), "selected": ["reports"]}))
+    new = workspace.start_application(workspace.draft().version, keep_selection=True)
+    assert new["draft"]["selected"] == ["reports"]
+    assert new["version"] != empty["version"]
+
+
+@pytest.mark.skipif(
+    not default_font().is_file() or not all(find_spec(name) for name in ("docx", "pypdf", "reportlab")),
+    reason="document export dependencies or Windows Arial unavailable",
+)
+def test_page_fit_recovers_after_restart_and_releases_links_in_the_approved_order(tmp_path):
+    from io import BytesIO
+    from docx import Document
+    from pypdf import PdfReader
+
+    workspace = Workspace(tmp_path)
+    sample(workspace)
+    draft = workspace.draft()
+    additional = [{
+        "id": f"sample-{i}", "role_id": "role",
+        "action": f"Fictional example {i} tracked weekly inventory counts and reconciled receiving records for office supplies",
+        "tool": "a sample inventory workbook",
+        "result": "helping the fictional team review discrepancies in its warehouse records",
+    } for i in range(26)]
+    updated = Draft.model_validate({
+        **draft.model_dump(),
+        "portfolio": "https://example.org/portfolio",
+        "projects": [{"id": "checklist", "title": "Stockroom Checklist", "url": "https://example.org/checklist"}],
+        "facts": (*draft.model_dump()["facts"], *additional,
+                  {"id": "project-bullet", "role_id": "checklist", "action": "Created a stockroom checklist"}),
+        "selected": (*draft.selected, *(item["id"] for item in additional), "project-bullet"),
+        "section_order": ("projects", "experience", "education", "licensure"),
+    })
+    workspace.save(draft.version, updated)
+    review = ReviewConfirmation(version=updated.version, reviewed_job=True, reviewed_evidence=True, reviewed_eligibility=True)
+    blocked = workspace.make_preview(review)["review"]
+    assert blocked["state"] == "too_long" and blocked["pdf_pages"] > 2
+    restarted = Workspace(tmp_path)
+    assert restarted.state()["review"] == blocked and restarted.draft() == updated
+    decision = ReleaseConfirmation(version=updated.version, preview_sha256="placeholder", approved_layout=True,
+                                   acknowledged_gaps=True, word_pages=1)
+    with pytest.raises(ValueError, match="preview changed"):
+        restarted.publish(decision)
+    shorter = updated.model_copy(update={"selected": ("reports", "project-bullet")})
+    restarted.save(updated.version, shorter)
+    exact = restarted.make_preview(review.model_copy(update={"version": shorter.version}))["review"]
+    assert exact["state"] == "preview" and exact["pdf_pages"] == 1
+    assert restarted.publish(decision.model_copy(update={
+        "version": shorter.version, "preview_sha256": exact["preview_sha256"],
+    }))["review"]["state"] == "released"
+    identifier = exact["id"]
+    pdf_file = restarted.file("release", identifier, "pdf")
+    doc = Document(BytesIO(restarted.file("release", identifier, "docx")))
+    pdf = PdfReader(BytesIO(pdf_file))
+    for text in (pdf.pages[0].extract_text(), "\n".join(row.text for row in doc.paragraphs)):
+        assert text.index("Selected Projects") < text.index("Experience")
+        assert "PRIVATE REVIEW DRAFT" not in text
+    expected = {"https://example.org/portfolio", "https://example.org/checklist"}
+    assert expected <= {item.get_object()["/A"]["/URI"] for item in pdf.pages[0]["/Annots"]}
+    assert expected <= {rel.target_ref for rel in doc.part.rels.values() if rel.is_external}
+    path = restarted.active_run(shorter).target / "release/application/resume.pdf"
+    restarted.start_application(shorter.version)
+    assert path.read_bytes() == pdf_file
+    with pytest.raises(FileNotFoundError):
+        restarted.file("release", identifier, "pdf")
+
+
+def test_assistant_proposals_require_review_and_cannot_answer_a_gate(tmp_path):
+    from resume_tailor.proposals import Proposal, accept_proposal, describe_proposal
+
+    workspace = Workspace(tmp_path)
+    sample(workspace)
+    draft = workspace.draft()
+    proposal = Proposal.model_validate({"schema_version": 1, "suggestions": [
+        {"type": "bullet", "subject_title": "Inventory Assistant", "organization": "Fictional Company",
+         "bullet": {"action": "Checked receiving records"}, "source_label": "Practice notebook",
+         "source_quote": "I checked receiving records each week."},
+        {"type": "match", "quote": "Available to work onsite three days per week.",
+         "saved_bullet": "Prepared weekly reports using Excel."},
+        {"type": "requirement", "quote": "A made-up phrase", "kind": "preferred"},
+    ]})
+    report = describe_proposal(draft, proposal)
+    assert not report["rows"][0]["error"]
+    assert report["rows"][0]["source_label"] == "Practice notebook"
+    assert "yourself" in report["rows"][1]["error"]
+    assert "exact quote" in report["rows"][2]["error"]
+    assert workspace.draft() == draft
+    with pytest.raises(ValueError, match="workspace changed"):
+        accept_proposal(draft.model_copy(update={"name": "Changed Example"}), proposal, report["version"], (0,))
+    with pytest.raises(ValueError, match="Suggestion 2"):
+        accept_proposal(draft, proposal, report["version"], (0, 1))
+    updated = accept_proposal(draft, proposal, report["version"], (0,))
+    assert updated.facts[-1].claim() == "Checked receiving records."
+    assert updated.facts[-1].id not in updated.selected
+    assert updated.gates == draft.gates and updated.links == draft.links
+    assert not workspace.save(draft.version, updated)["review"]

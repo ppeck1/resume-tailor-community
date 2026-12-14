@@ -170,10 +170,12 @@ class Candidate(Contract):
         unique(role_ids, "role ID")
         unique([claim.id for claim in self.evidence], "evidence ID")
         unique([credential.id for credential in self.credentials], "credential ID")
-        if any(item.source_id not in source_ids for item in (*self.roles, *self.evidence, *self.credentials)):
-            raise ValueError("unresolved source ID")
-        if any(claim.role_id not in role_ids for claim in self.evidence):
-            raise ValueError("unresolved evidence role ID")
+        for item in (*self.roles, *self.evidence, *self.credentials):
+            if item.source_id not in source_ids:
+                raise ValueError(f"record {item.id} refers to missing source ID {item.source_id}")
+        for claim in self.evidence:
+            if claim.role_id not in role_ids:
+                raise ValueError(f"evidence {claim.id} refers to missing role ID {claim.role_id}")
         return self
 
 
