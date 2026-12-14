@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from resume_tailor.cli import build_status
-from resume_tailor.contracts import Candidate, EligibilityDisposition, EligibilityReview, JobProfile, Request
+from resume_tailor.contracts import Candidate, Credential, EligibilityDisposition, EligibilityReview, JobProfile, Request
 from resume_tailor.intake import analyze, findings, review_groups
 from resume_tailor.pipeline import approve_job, assess, check_eligibility, create_build, digest, encoded, load, preview, release, revise
 from resume_tailor.qualification import education_alternatives, federal_reasons
@@ -196,11 +196,65 @@ def test_guarded_release_accepts_fictional_experience_route_with_no_degree(tmp_p
     assert "Bachelor" not in resume
 
 
-def test_mixed_credential_options_stay_visible_without_guessing_proof():
+def test_mixed_credential_options_keep_the_associate_rn_span_and_compound_routes():
     quote = "Associates RN, RHIA/RHIT, or Bachelor's degree with experience in coding - Required"
     routes = education_alternatives(quote, 7)
     assert [route.quote for route in routes] == [
         "Associates RN", "RHIA/RHIT", "Bachelor's degree with experience in coding - Required",
     ]
-    assert all(route.kind == "manual_compound" for route in routes)
+    assert [route.kind for route in routes] == ["education", "manual_compound", "manual_compound"]
+    assert routes[0].proof_concept == "ADN"
+    assert routes[0].requires_rn_license
     assert all(quote[route.start - 7:route.end - 7] == route.quote for route in routes)
+    assert education_alternatives("Associate’s RN with CCS, or Bachelor's degree.")[0].kind == "manual_compound"
+
+
+def test_associate_rn_requires_nursing_degree_and_separately_reviewed_rn_license():
+    profile = profile_for(
+        "Required qualifications:\n"
+        "- Associates RN, RHIA/RHIT, or Bachelor's degree with experience in coding - Required\n"
+        "- Current RN license required.\n"
+        "Hard gates:\n"
+        "- Example certification required after 2 years experience.\n"
+    )
+    education, licensure, certification = profile.requirements
+    route = education_alternatives(education.quote, education.start)[0]
+    candidate = load(Candidate, FIXTURE / "candidate.json")
+    credentials = tuple(
+        Credential(id=key, kind=kind, source_id=candidate.sources[0].id, locator="line 1",
+                   status="approved", allowed_uses=("resume",), text=text)
+        for key, kind, text in (
+            ("adn", "education", "Associate Degree in Nursing, Fictional College"),
+            ("adn-initials", "education", "ADN"),
+            ("chemistry", "education", "Associate Degree in Chemistry, Fictional College"),
+            ("rn", "licensure", "Current unrestricted registered nurse license"),
+            ("rn-without-status", "licensure", "Registered nurse license"),
+            ("lpn", "licensure", "Current licensed practical nurse license"),
+        )
+    )
+    candidate = candidate.model_copy(update={"credentials": credentials})
+    stamp = {"credential_ids": [credential.id for credential in credentials]}
+    operator = {"reviewed_by": "Fictional reviewer", "reviewed_at": "2026-01-02T00:00:00Z",
+                "rationale": "Reviewed the fictional requirement against the selected record."}
+    degree = EligibilityDisposition(requirement_id=education.id, outcome="met", basis="approved_credential",
+                                    basis_reference="adn", alternative_id=route.id, **operator)
+    license_review = EligibilityDisposition(requirement_id=licensure.id, outcome="met", basis="approved_credential",
+                                             basis_reference="rn", **operator)
+    timing = EligibilityDisposition(requirement_id=certification.id, outcome="not_applicable",
+                                     basis="reviewer_assessment", basis_reference="Fictional timing review", **operator)
+
+    def check(*decisions):
+        review = EligibilityReview(job_profile_sha256=digest(encoded(profile)), dispositions=decisions)
+        return check_eligibility(profile, candidate, assess(profile, candidate), review, stamp)
+
+    assert check(degree, license_review, timing) == ()
+    assert check(license_review, degree.model_copy(update={"basis_reference": "adn-initials"}), timing) == ()
+    assert check(degree, license_review) == (certification.id,)
+    with pytest.raises(ValueError, match="separate RN license answer"):
+        check(degree, timing)
+    with pytest.raises(ValueError, match="does not match"):
+        check(degree.model_copy(update={"basis_reference": "chemistry"}), license_review, timing)
+    with pytest.raises(ValueError, match="does not match"):
+        check(degree, license_review.model_copy(update={"basis_reference": "lpn"}), timing)
+    with pytest.raises(ValueError, match="Verify its status and update the saved license record"):
+        check(degree, license_review.model_copy(update={"basis_reference": "rn-without-status"}), timing)

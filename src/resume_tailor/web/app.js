@@ -522,7 +522,9 @@ function gateForm(term) {
   const reference = newSelect([["", "Choose a record"]], "");
   const referenceLabel = label("Supporting record", reference);
   const reason = node("input");
+  const reasonLabel = label("Why?", reason);
   const manual = node("p", "This option needs manual review. Choose “I’m not sure” to keep the question open.", "notice warning");
+  const associateRnNote = node("p", "Choose your associate degree in nursing. Save your RN license answer separately.", "hint");
   reason.value = answer.rationale || "";
   reason.maxLength = 400;
   reason.placeholder = "What supports your answer?";
@@ -551,7 +553,13 @@ function gateForm(term) {
     basis.disabled = !isMet || Boolean(term.alternatives.length);
     branch.setCustomValidity(manualRoute ? manual.textContent : "");
     manual.hidden = !manualRoute;
-    reason.required = isMet || outcome.value === "not_applicable";
+    associateRnNote.hidden = !chosen?.requires_rn_license;
+    const credentialAnswer = isMet && !manualRoute && basis.value === "approved_credential";
+    const reasonText = credentialAnswer ? "Note (optional)" : "Why?";
+    reasonLabel.firstChild.textContent = reasonText;
+    reason.setAttribute("aria-label", reasonText);
+    reason.placeholder = credentialAnswer ? "Add a note if needed" : "What supports your answer?";
+    reason.required = (isMet && !credentialAnswer) || outcome.value === "not_applicable";
   };
   basis.addEventListener("change", update);
   branch.addEventListener("change", update);
@@ -559,15 +567,18 @@ function gateForm(term) {
   update();
   const submit = node("button", "Save answer", "secondary");
   submit.type = "submit";
-  form.append(label("Your answer", outcome), branchLabel, manual, label("How do you know?", basis), referenceLabel,
-    label("Why?", reason), submit);
+  form.append(label("Your answer", outcome), branchLabel, manual, associateRnNote, label("How do you know?", basis),
+    referenceLabel, reasonLabel, submit);
   form.addEventListener("submit", event => {
     event.preventDefault();
     save(draft => {
       const chosenBasis = outcome.value === "not_applicable" ? "reviewer_assessment" : basis.value;
+      const referenceId = referenceLabel.hidden ? "" : reference.value;
+      const credentialAnswer = outcome.value === "met" && chosenBasis === "approved_credential" && referenceId;
       draft.gates[term.id] = {
-        outcome: outcome.value, basis: chosenBasis, reference: referenceLabel.hidden ? "" : reference.value,
-        rationale: reason.value.trim(), alternative_id: branchLabel.hidden ? null : branch.value || null,
+        outcome: outcome.value, basis: chosenBasis, reference: referenceId,
+        rationale: reason.value.trim() || (credentialAnswer ? "I checked the selected credential against the posting." : ""),
+        alternative_id: branchLabel.hidden ? null : branch.value || null,
       };
       if (chosenBasis === "approved_evidence" && reference.value && outcome.value === "met") draft.links[term.id] = reference.value;
     }, "Answer saved.");

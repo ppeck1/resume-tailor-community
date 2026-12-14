@@ -1,5 +1,11 @@
 # Changes
 
+## 0.6.1
+
+- Review “Associates RN” as an associate nursing degree option. Save the RN license answer separately using a matching license record.
+- Save education and license answers by selecting the record and confirming the answer. An extra note is optional.
+- Review certification conditions that the posting says apply after a stated number of months or years.
+
 ## 0.6.0
 
 - Choose PDF-only export or include Word. The Word page count is required for Word export.

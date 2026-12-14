@@ -49,13 +49,32 @@ def check_application(address: str) -> None:
     practice = get("/practice/api/state")
     assert main["draft"]["name"] == "" and practice["practice"]
     draft = deepcopy(practice["draft"])
+    draft["posting"]["text"] += (
+        "\n\nRequired qualifications:\n"
+        "- Associates RN, RHIA/RHIT, or Bachelor's degree with experience in coding - Required\n"
+        "- Current RN license required.\n"
+    )
+    draft["credentials"] = [
+        {"id": "fixture-adn", "kind": "education", "text": "Associate Degree in Nursing, Fictional College"},
+        {"id": "fixture-rn", "kind": "licensure", "text": "Current unrestricted registered nurse license"},
+    ]
     previous = post("/api/draft", {"version": main["version"], "draft": draft})
     required = next(term["id"] for term in previous["job"]["terms"] if term["kind"] == "required")
     gate = next(term["id"] for term in previous["job"]["terms"] if term["kind"] == "hard_gate")
+    education = next(term for term in previous["job"]["terms"] if term["alternatives"])
+    route, *other_routes = education["alternatives"]
+    assert route["quote"] == "Associates RN" and route["kind"] == "education" and route["requires_rn_license"]
+    assert all(option["kind"] == "manual_compound" for option in other_routes)
+    licensure = next(term["id"] for term in previous["job"]["terms"] if term["credential_kind"] == "licensure")
     draft["links"] = {required: "inventory-reports"}
     draft["selected"] = ["inventory-reports", "stockroom-checklist"]
     draft["gates"] = {gate: {"outcome": "met", "basis": "candidate_attestation",
-                            "rationale": "Fictional applicant can work the requested schedule."}}
+                            "rationale": "Fictional applicant can work the requested schedule."},
+                      education["id"]: {"outcome": "met", "basis": "approved_credential",
+                                        "reference": "fixture-adn", "alternative_id": route["id"],
+                                        "rationale": "I checked the selected credential against the posting."},
+                      licensure: {"outcome": "met", "basis": "approved_credential", "reference": "fixture-rn",
+                                  "rationale": "I checked the selected credential against the posting."}}
     draft["style"] = {"font": "Arial", "heading_color": "#6A2156", "body_color": "#203246"}
     state = post("/api/draft", {"version": previous["version"], "draft": draft})
     assert state["job"]["alignment"]["score"] == 67
@@ -130,7 +149,7 @@ def main() -> None:
                     subprocess.run([str(system / "System32" / "taskkill.exe"), "/PID", str(process.pid), "/T", "/F"],
                                    capture_output=True, timeout=10, check=False)
                     process.wait(timeout=10)
-    print("Standalone Windows app passed Word recovery, PDF-only approval, and verified download history.")
+    print("Standalone Windows app passed nursing credential review, Word recovery, PDF-only approval, and download history.")
 
 
 if __name__ == "__main__":

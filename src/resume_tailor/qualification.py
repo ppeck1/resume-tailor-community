@@ -21,6 +21,7 @@ CREDENTIAL_ACRONYM = re.compile(r"(?:[A-Z]{3,6})(?:\s*/\s*[A-Z]{3,6})*")
 OR = re.compile(r"(?<!/)\bor\b(?!/)", re.I)
 PREFIX = re.compile(r"^(?:education:\s*)?(?:requires?\s+|must (?:have|hold|possess)\s+)?(?:an?\s+)?", re.I)
 SUFFIX = re.compile(r"\s+(?:is required|required|accepted)\s*[.]?$", re.I)
+ASSOCIATE_RN = re.compile(r"associate(?:['’]?s)?\s+rn", re.I)
 
 
 @dataclass(frozen=True)
@@ -31,10 +32,11 @@ class Branch:
     end: int
     quote: str
     proof_concept: str
+    requires_rn_license: bool = False
 
     def payload(self) -> dict:
         return dict(id=self.id, kind=self.kind, start=self.start, end=self.end,
-                    quote=self.quote, proof_concept=self.proof_concept)
+                    quote=self.quote, proof_concept=self.proof_concept, requires_rn_license=self.requires_rn_license)
 
 
 def _top_level_ors(text: str) -> list[re.Match]:
@@ -74,15 +76,19 @@ def education_alternatives(text: str, offset: int = 0) -> tuple[Branch, ...]:
     routes.append((right, len(text) - len(right), "education" if right_is_degree else "experience"))
     branches = []
     for part, start, kind in routes:
+        proof = SUFFIX.sub("", PREFIX.sub("", part)).strip(" .")
+        associate_rn = kind == "education" and bool(ASSOCIATE_RN.fullmatch(proof))
         # Compound routes and credential types we cannot verify stay visible for manual review.
         if (COMPOUND.search(part) or (kind == "experience" and re.search(r"\bcombination\b", part, re.I))
                 or (kind == "education" and (not DEGREE_LEAD.match(part) or EXPERIENCE.search(part)
-                    or "," in part or re.match(r"^(?:an?\s+)?associate(?:['’]?s)?\s+RN\b", part, re.I)))):
+                    or "," in part or (ASSOCIATE_RN.match(proof) and not associate_rn)))):
             kind = "manual_compound"
-        proof = SUFFIX.sub("", PREFIX.sub("", part)).strip(" .")
+        if associate_rn:
+            proof = "ADN"
         # ID ties to the exact group and branch, not only a reusable index.
         tag = sha256(f"{offset}\n{text}\n{start}\n{kind}".encode()).hexdigest()[:16]
-        branches.append(Branch(f"branch-{tag}", kind, offset + start, offset + start + len(part), part, proof))
+        branches.append(Branch(f"branch-{tag}", kind, offset + start, offset + start + len(part), part, proof,
+                               requires_rn_license=associate_rn))
     return tuple(branches)
 
 

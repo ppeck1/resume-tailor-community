@@ -42,7 +42,10 @@ DATED_OR_EMPLOYMENT = re.compile(
     r"\b(?:months?|years?)\s+(?:of\s+)?(?:\w+[- ]+){0,5}experience\b|"
     r"\b(?:paid|professional|full[- ]time|part[- ]time|employment)\s+(?:\w+[- ]+){0,4}experience\b", re.I
 )
-CONDITIONAL = re.compile(r"\b(?:if|when|unless|only for|only in|applicable only)\b", re.I)
+CONDITIONAL = re.compile(
+    r"\b(?:if|when|unless|only for|only in|applicable only)\b|"
+    r"\brequired\s+after\s+(?:at least\s+)?(?:\d+|one|two|three|four|five)\s+(?:years?|months?)\b", re.I,
+)
 
 
 def compare(text: str) -> str:
@@ -93,6 +96,8 @@ def checked_gates(profile: JobProfile, candidate: Candidate, coverage: Coverage,
     credentials = {item.id: item for item in candidate.credentials if item.id in credential_ids
                    and item.status == "approved" and "resume" in item.allowed_uses}
     resolved = set()
+    needs_separate_rn_license = False
+    rn_license_verified = False
     for disposition in review.dispositions:
         gate = hard_gates.get(disposition.requirement_id)
         if gate is None:
@@ -134,10 +139,23 @@ def checked_gates(profile: JobProfile, candidate: Candidate, coverage: Coverage,
             proof = credentials.get(ref)
             if proof is None:
                 raise ValueError(f"{gate.id} cites an unavailable registry-approved credential")
-            if proof.kind != subject or not _matches_credential(quote, concept, proof.text, proof.kind):
+            credential_requirement = concept if branch and branch.requires_rn_license else quote
+            if proof.kind != subject or not _matches_credential(credential_requirement, concept, proof.text, proof.kind):
+                if subject == proof.kind == "licensure" and _matches_credential(
+                    credential_requirement, concept, f"Active {proof.text}", proof.kind,
+                ):
+                    raise ValueError(
+                        "The posting asks for a current license. Verify its status and update the saved license record."
+                    )
                 raise ValueError(f"{gate.id} cites a credential that does not match the gate's subject or scope")
+            if disposition.outcome == "met" and subject == "licensure" and re.search(SUBJECTS["rn"], quote, re.I):
+                rn_license_verified = True
         elif disposition.outcome == "met" and subject:
             raise ValueError(f"{gate.id} requires a typed approved {subject} credential")
         if disposition.outcome == "met":
             resolved.add(gate.id)
+            if branch and branch.requires_rn_license:
+                needs_separate_rn_license = True
+    if needs_separate_rn_license and not rn_license_verified:
+        raise ValueError("For the associate nursing degree option, save a separate RN license answer with a matching license record.")
     return tuple(sorted(hard_gates.keys() - resolved))
