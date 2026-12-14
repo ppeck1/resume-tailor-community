@@ -1,13 +1,24 @@
 # Resume Tailor
 
-Resume Tailor turns a job posting and your own career evidence into a targeted résumé. You choose the facts it can use, review the exact draft, and approve the final files yourself. It runs locally in PowerShell and produces a PDF, an editable Word document, or plain text.
+Resume Tailor turns a job posting and your own career evidence into a targeted résumé. Paste a posting, build a reusable career timeline, and choose which facts support each requirement. Review the exact draft and export a PDF, an editable Word document, and plain text. The browser app runs locally on your computer.
 
-Start with the fictional practice run below. It takes you all the way to a verified export without entering any personal information.
+Try the sample posting in the app, or use the command-line practice run for a fully fictional walkthrough from intake to verified export.
 
-- [Try the practice run](#try-the-practice-run)
+- [Open the app](#open-the-app)
+- [Try the command-line practice run](#try-the-practice-run)
 - [Use your own information](#use-your-own-information)
 - [How it works](#how-it-works)
 - [Troubleshooting](#troubleshooting)
+
+## Open the app
+
+On Windows, install Python 3.11 or newer. From GitHub choose **Code → Download ZIP**, extract it, and double-click **Start Resume Tailor.cmd**. First launch installs the app and its document dependencies. Keep the launcher window open while you work. You can also run `resume-tailor` from an installed Python environment.
+
+1. **Job workspace.** Paste the full posting or drop a UTF-8 text file, fill in the employer and role, and select **Find keywords**. Try **Use a sample posting** to explore with fictional details. Compare each term with its exact posting text. Classify passages that need review, and add any requirement the parser missed.
+2. **Career history.** Save your name and contact lines, then add roles and what you did. You can enter a year or month if that is all you know. The tool and result are optional. Add education or licenses when relevant. Back in the keyword bank, select an existing bullet or choose **Add experience** to write and link a new one. Select what belongs in this résumé.
+3. **Review & export.** Resolve eligibility questions with the appropriate proof and confirm the posting and career facts. Generate the exact preview. Inspect the PDF and open the Word preview in Word to check its page count. Confirm any required gaps and approve that version. Download the verified PDF and DOCX when the review completes.
+
+The app saves the reusable timeline and one active application under `%LOCALAPPDATA%\Resume Tailor`. Changing the posting starts a fresh set of job-specific links and decisions. Previous review files stay in the local data folder. The app has no employer submission step. For a separate practice workspace, use `resume-tailor --workspace private/practice`.
 
 ## Try the practice run
 

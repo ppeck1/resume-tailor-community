@@ -1,0 +1,745 @@
+"use strict";
+
+const byId = id => document.getElementById(id);
+const session = document.querySelector('meta[name="local-session"]').content;
+const postingForm = byId("posting-form");
+const roleForm = byId("role-form");
+const factForm = byId("fact-form");
+const identityForm = byId("identity-form");
+const credentialForm = byId("credential-form");
+const categories = {
+  required: "Required", preferred: "Preferred", responsibility: "Duty", hard_gate: "Eligibility",
+};
+const samplePosting = [
+  "Northfield Co-op is looking for an Operations Coordinator to support our inventory team.",
+  "",
+  "Required qualifications:",
+  "- Prepare weekly inventory reports in Excel.",
+  "",
+  "Preferred qualifications:",
+  "- Experience with SQL.",
+  "",
+  "Hard gates:",
+  "- Available to work onsite three days per week.",
+].join("\n");
+
+let state;
+let page = "job";
+let activeTerm;
+let activeRole;
+let activeFact;
+let activeCredential;
+let termForNewFact;
+let busy = false;
+
+function node(tag, text, className) {
+  const element = document.createElement(tag);
+  if (text !== undefined) element.textContent = text;
+  if (className) element.className = className;
+  return element;
+}
+
+function button(text, className, action) {
+  const item = node("button", text, className);
+  item.type = "button";
+  item.addEventListener("click", action);
+  return item;
+}
+
+function link(text, path, className = "secondary") {
+  const item = node("a", text, className);
+  item.href = path;
+  item.target = "_blank";
+  item.rel = "noopener";
+  return item;
+}
+
+function label(text, input, className) {
+  const wrapper = node("label", undefined, className);
+  if (text) input.setAttribute("aria-label", text);
+  wrapper.append(text, input);
+  return wrapper;
+}
+
+function newSelect(options, value, required = false) {
+  const select = node("select");
+  for (const [key, text] of options) {
+    const option = node("option", text);
+    option.value = key;
+    select.append(option);
+  }
+  select.value = value;
+  select.required = required;
+  return select;
+}
+
+function toggleGroup(text, checked = false) {
+  const input = node("input");
+  input.type = "checkbox";
+  input.checked = checked;
+  const wrapper = label("", input, "check");
+  wrapper.append(node("span", text));
+  return [wrapper, input];
+}
+
+function showFeedback(text = "", error = false) {
+  const message = byId("message");
+  const warning = byId("error");
+  message.hidden = error || !text;
+  warning.hidden = !error || !text;
+  message.textContent = error ? "" : text;
+  warning.textContent = error ? text : "";
+  if (error) warning.scrollIntoView({ block: "nearest" });
+}
+
+async function request(path, payload) {
+  const options = payload ? {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Resume-Tailor-Session": session },
+    body: JSON.stringify(payload),
+  } : {};
+  const response = await fetch(path, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "The action could not be completed.");
+  return data;
+}
+
+async function perform(operation, confirmation, pending) {
+  if (busy) return false;
+  busy = true;
+  showFeedback(pending);
+  try {
+    state = await operation();
+    renderPage();
+    if (confirmation) showFeedback(confirmation);
+    return true;
+  } catch (error) {
+    showFeedback(error.message, true);
+    return false;
+  } finally {
+    busy = false;
+  }
+}
+
+function save(change, message) {
+  if (!state) return Promise.resolve(false);
+  const draft = structuredClone(state.draft);
+  change(draft);
+  return perform(() => request("/api/draft", { version: state.version, draft }), message);
+}
+
+function navigate(next) {
+  if (!state) return;
+  page = next;
+  showFeedback();
+  renderPage();
+}
+
+function renderPage() {
+  for (const item of document.querySelectorAll("[data-page]")) {
+    if (item.dataset.page === page) item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
+  }
+  for (const item of document.querySelectorAll("[data-view]")) item.hidden = item.dataset.view !== page;
+  if (page === "job") renderJob();
+  if (page === "history") renderHistory();
+  if (page === "review") renderReview();
+}
+
+function rowButton(title, detail, active, onClick, tone = "") {
+  const item = button("", "term-row", onClick);
+  item.setAttribute("aria-pressed", String(active));
+  item.append(node("strong", title), node("span", detail, ["row-meta", tone].filter(Boolean).join(" ")));
+  return item;
+}
+
+function renderJob() {
+  const { draft, job } = state;
+  const hasPosting = Boolean(draft.posting.text);
+  byId("job-title").textContent = draft.posting.title || "Tailor to a job";
+  byId("job-subtitle").textContent = draft.posting.employer || "Start with the full job posting.";
+  byId("posting-summary").textContent = hasPosting ? "Edit posting text" : "Paste or drop a job posting";
+  byId("open-review").hidden = !hasPosting;
+  byId("job-work").hidden = !hasPosting;
+  byId("copy-terms").disabled = !Object.keys(draft.links).length;
+
+  const needle = byId("keyword-filter").value.trim().toLowerCase();
+  const rows = [...job.unresolved, ...job.terms].filter(item => item.quote.toLowerCase().includes(needle))
+    .sort((a, b) => a.start - b.start);
+  if (!rows.some(item => item.id === activeTerm)) activeTerm = rows[0]?.id;
+  const list = byId("keyword-list");
+  list.replaceChildren();
+  if (job.federal.length) list.append(node("p", "Federal posting. This application requires manual review.", "notice warning"));
+  if (!rows.length) list.append(node("p", needle ? "No posting terms match your search." :
+    "No terms were found. Add an exact passage from the posting below.", "hint"));
+  for (const item of rows) {
+    const linked = Boolean(draft.links[item.id]);
+    const gateAnswer = draft.gates[item.id]?.outcome;
+    let status = linked ? "Evidence linked" : "No evidence linked";
+    if (item.kind === "hard_gate") {
+      status = { met: "Answer recorded", unmet: "Unmet", unknown: "Unknown", not_applicable: "Needs condition review" }[gateAnswer] || "Your answer needed";
+    }
+    const detail = item.kind ? categories[item.kind] + " · " + status : "Needs classification";
+    list.append(rowButton(item.quote, detail, item.id === activeTerm, () => {
+      activeTerm = item.id;
+      renderJob();
+      byId("keyword-detail").querySelector("h2")?.focus();
+    }, linked ? "linked" : !item.kind || item.kind === "hard_gate" ? "warning" : ""));
+  }
+  renderTerm(rows.find(item => item.id === activeTerm));
+}
+
+function renderTerm(term) {
+  const box = byId("keyword-detail");
+  box.replaceChildren();
+  const heading = node("h2", term?.kind ? categories[term.kind] : term ? "Classify this passage" : "Posting evidence");
+  heading.tabIndex = -1;
+  box.append(heading);
+  if (!term) {
+    box.append(node("p", "Select or add a posting passage to link it to your experience.", "hint"));
+    return;
+  }
+  const excerpt = node("div");
+  excerpt.append(node("p", "Exact wording from the posting", "caption"), node("blockquote", term.quote));
+  box.append(excerpt);
+  const sourceId = term.source_id || term.id;
+  const classification = state.draft.classifications[sourceId];
+  if (!term.kind || !state.draft.manual_terms.some(item => item.id === term.id)) {
+    const details = node("details");
+    details.open = !term.kind;
+    details.append(node("summary", term.kind ? "Change classification" : "Choose a category"));
+    const select = newSelect([["", "Choose a category"], ...Object.entries(categories), ["context", "Context only"]],
+                             classification?.kind || term.kind || "", true);
+    const reason = node("input");
+    reason.maxLength = 400;
+    const reasonField = label("Why is it context?", reason);
+    const updateReason = () => { reasonField.hidden = select.value !== "context"; reason.required = !reasonField.hidden; };
+    reason.value = classification?.reason || "";
+    select.addEventListener("change", updateReason);
+    updateReason();
+    const form = node("form", undefined, "manual-term");
+    const submit = node("button", "Save classification", "secondary");
+    submit.type = "submit";
+    form.append(label("Category", select), reasonField, submit);
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      save(draft => {
+        const changesKind = draft.classifications[sourceId]?.kind !== select.value;
+        draft.classifications[sourceId] = { kind: select.value, reason: reason.value.trim() };
+        if (changesKind) delete draft.gates[term.id];
+        if (select.value === "context") delete draft.links[term.id];
+      }, "Posting classification saved.");
+    });
+    details.append(form);
+    box.append(details);
+  }
+  if (!term.kind) return;
+  if (term.kind === "hard_gate") box.append(button("Review eligibility answer", "secondary", () => navigate("review")));
+  const drafts = state.draft;
+  const selected = drafts.links[term.id] || "";
+  const choices = [["", "Choose an evidence bullet"], ...drafts.facts.map(fact => [fact.id, state.fact_text[fact.id]])];
+  const select = newSelect(choices, selected, true);
+  const [includeLabel, include] = toggleGroup("Include this bullet in the draft", !selected || drafts.selected.includes(selected));
+  const updateIncluded = () => {
+    include.checked = !drafts.links[term.id] || drafts.selected.includes(select.value);
+  };
+  select.addEventListener("change", updateIncluded);
+  const controls = node("div", undefined, "actions");
+  const form = node("form");
+  const submit = node("button", "Link evidence", "primary");
+  submit.type = "submit";
+  submit.disabled = !drafts.facts.length;
+  controls.append(submit, button("Add experience", "secondary", () => {
+    termForNewFact = term.id;
+    activeFact = undefined;
+    activeRole = drafts.roles[0]?.id;
+    fillRoleForm();
+    fillFactForm();
+    navigate("history");
+    (activeRole ? factForm.elements.action : roleForm.elements.title).focus();
+  }));
+  if (selected) controls.append(button("Unlink", "quiet", () => save(draft => {
+    delete draft.links[term.id];
+    if (draft.gates[term.id]?.basis === "approved_evidence") delete draft.gates[term.id];
+  }, "Link removed.")));
+  form.append(label("Your evidence", select), includeLabel, controls);
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    save(draft => {
+      const previous = draft.links[term.id];
+      draft.links[term.id] = select.value;
+      if (previous !== select.value && draft.gates[term.id]?.basis === "approved_evidence") delete draft.gates[term.id];
+      if (include.checked && !draft.selected.includes(select.value)) draft.selected.push(select.value);
+      if (!include.checked) draft.selected = draft.selected.filter(id => id !== select.value);
+    }, "Evidence linked to the posting.");
+  });
+  if (selected) box.append(node("p", state.fact_text[selected], "callout"));
+  box.append(form);
+}
+
+function sortedRoles(roles) {
+  return [...roles].sort((a, b) =>
+    Number(b.end === null) - Number(a.end === null) ||
+    (b.end || "").localeCompare(a.end || "") || b.start.localeCompare(a.start) || b.id.localeCompare(a.id));
+}
+
+function renderHistory() {
+  const { draft } = state;
+  const order = sortedRoles(draft.roles);
+  const roles = byId("role-list");
+  roles.replaceChildren();
+  if (!order.length) roles.append(node("p", "Add a role and one thing you did there.", "hint"));
+  for (const role of order) {
+    roles.append(rowButton(role.title, [role.organization, role.start + " – " + (role.end || "Present")].join(" · "),
+                          role.id === activeRole, () => {
+      activeRole = role.id;
+      activeFact = undefined;
+      fillRoleForm();
+      fillFactForm();
+      renderHistory();
+    }));
+  }
+  const role = draft.roles.find(item => item.id === activeRole);
+  byId("role-form-title").textContent = role ? "Edit role" : "Add a role";
+  byId("remove-role").hidden = !role;
+  byId("role-evidence").hidden = !role;
+  byId("remove-fact").hidden = !activeFact;
+  byId("save-fact").textContent = termForNewFact ? "Save and link to keyword" : "Save evidence";
+  const linkedTerm = state.job.terms.find(term => term.id === termForNewFact);
+  byId("link-context").hidden = !linkedTerm;
+  byId("link-context").textContent = linkedTerm ? "Link to: " + linkedTerm.quote : "";
+  const facts = byId("fact-list");
+  facts.replaceChildren();
+  for (const fact of draft.facts.filter(item => item.role_id === activeRole)) {
+    const item = node("div", undefined, "fact-row");
+    const [wrapper, check] = toggleGroup("Include in this résumé", draft.selected.includes(fact.id));
+    check.addEventListener("change", () => chooseFact(fact.id, check.checked));
+    const edit = button("Edit", "quiet", () => { activeFact = fact.id; fillFactForm(); renderHistory(); factForm.elements.action.focus(); });
+    item.append(node("p", state.fact_text[fact.id]), wrapper, edit);
+    facts.append(item);
+  }
+  renderCredentials();
+}
+
+function chooseFact(id, included) {
+  save(draft => {
+    if (included && !draft.selected.includes(id)) draft.selected.push(id);
+    if (!included) draft.selected = draft.selected.filter(value => value !== id);
+  });
+}
+
+function fillRoleForm() {
+  const role = state.draft.roles.find(item => item.id === activeRole);
+  roleForm.reset();
+  if (role) {
+    for (const field of ["title", "organization", "start", "end"]) roleForm.elements[field].value = role[field] || "";
+  }
+  roleForm.elements.current.checked = Boolean(role && role.end === null);
+  reflectCurrent();
+}
+
+function reflectCurrent() {
+  roleForm.elements.end.disabled = roleForm.elements.current.checked;
+}
+
+function fillFactForm() {
+  const fact = state.draft.facts.find(item => item.id === activeFact);
+  factForm.reset();
+  if (fact) for (const field of ["action", "tool", "result"]) factForm.elements[field].value = fact[field];
+}
+
+function fillIdentityForm() {
+  identityForm.elements.name.value = state.draft.name;
+  identityForm.elements.contacts.value = state.draft.contacts.join("\n");
+}
+
+function renderCredentials() {
+  const list = byId("credential-list");
+  list.replaceChildren();
+  for (const credential of state.draft.credentials) {
+    const item = node("div", undefined, "fact-row");
+    const [wrapper, check] = toggleGroup("Include in this résumé", state.draft.selected_credentials.includes(credential.id));
+    check.addEventListener("change", () => save(draft => {
+      const included = draft.selected_credentials.filter(id => id !== credential.id);
+      draft.selected_credentials = check.checked ? [...included, credential.id] : included;
+    }));
+    const edit = button("Edit", "quiet", () => {
+      activeCredential = credential.id;
+      credentialForm.elements.kind.value = credential.kind;
+      credentialForm.elements.text.value = credential.text;
+      byId("save-credential").textContent = "Save credential";
+      credentialForm.elements.text.focus();
+    });
+    const remove = button("Remove", "quiet", () => {
+      if (!confirm("Remove this credential from your career history?")) return;
+      save(draft => {
+        draft.credentials = draft.credentials.filter(item => item.id !== credential.id);
+        draft.selected_credentials = draft.selected_credentials.filter(id => id !== credential.id);
+        for (const [key, answer] of Object.entries(draft.gates)) {
+          if (answer.reference === credential.id) delete draft.gates[key];
+        }
+      }).then(saved => { if (saved && activeCredential === credential.id) resetCredential(); });
+    });
+    item.append(node("p", credential.text), wrapper, edit, remove);
+    list.append(item);
+  }
+}
+
+function resetCredential() {
+  activeCredential = undefined;
+  credentialForm.reset();
+  byId("save-credential").textContent = "Add credential";
+}
+
+function pruneFacts(draft, ids) {
+  draft.selected = draft.selected.filter(id => !ids.has(id));
+  for (const [key, id] of Object.entries(draft.links)) if (ids.has(id)) delete draft.links[key];
+  for (const [key, answer] of Object.entries(draft.gates)) if (ids.has(answer.reference)) delete draft.gates[key];
+}
+
+function gateForm(term) {
+  const answer = state.draft.gates[term.id] || {};
+  const details = node("details", undefined, "gate");
+  details.open = !answer.outcome;
+  details.append(node("summary", term.quote + (answer.outcome ? " · " + { met:"Answered", unmet:"Unmet", unknown:"Unknown", not_applicable:"Condition reviewed" }[answer.outcome] : "")));
+  const form = node("form", undefined, "manual-term");
+  const outcome = newSelect([["", "Choose an answer"], ["met", "I meet this condition"], ["unmet", "I do not meet it"],
+                             ["unknown", "I’m not sure"], ["not_applicable", "A stated condition makes it inapplicable"]],
+                            answer.outcome || "", true);
+  const methods = [
+    ["candidate_attestation", "My direct answer"], ["approved_evidence", "A career evidence bullet"],
+    ["approved_credential", "Education or license record"], ["reviewer_assessment", "Assessment of a stated condition"],
+  ];
+  const basis = newSelect(methods, answer.basis || (term.credential_kind ? "approved_credential" : "candidate_attestation"));
+  const branch = newSelect([["", "Choose an alternative"], ...term.alternatives.map(item => [item.id, item.quote])],
+                           answer.alternative_id || "");
+  const branchLabel = label("Posting alternative", branch);
+  branchLabel.hidden = !term.alternatives.length;
+  const reference = newSelect([["", "Choose a record"]], "");
+  const referenceLabel = label("Supporting record", reference);
+  const reason = node("input");
+  reason.value = answer.rationale || "";
+  reason.maxLength = 400;
+  reason.placeholder = "What supports your answer?";
+  const update = () => {
+    const current = reference.value || answer.reference || state.draft.links[term.id] || "";
+    const isMet = outcome.value === "met";
+    if (outcome.value === "not_applicable") basis.value = "reviewer_assessment";
+    const choices = basis.value === "approved_evidence"
+      ? state.draft.facts.map(fact => [fact.id, state.fact_text[fact.id]])
+      : basis.value === "approved_credential"
+        ? state.draft.credentials.filter(item => !term.credential_kind || item.kind === term.credential_kind)
+          .map(item => [item.id, item.text]) : [];
+    reference.replaceChildren(...newSelect([["", "Choose a record"], ...choices], current).children);
+    reference.value = choices.some(([id]) => id === current) ? current : "";
+    referenceLabel.hidden = !isMet || !["approved_credential", "approved_evidence"].includes(basis.value);
+    reference.required = !referenceLabel.hidden;
+    branchLabel.hidden = !isMet || !term.alternatives.length;
+    branch.required = !branchLabel.hidden;
+    basis.disabled = !isMet;
+    reason.required = isMet || outcome.value === "not_applicable";
+  };
+  basis.addEventListener("change", update);
+  outcome.addEventListener("change", update);
+  update();
+  const submit = node("button", "Save eligibility answer", "secondary");
+  submit.type = "submit";
+  form.append(label("Your answer", outcome), label("Basis", basis), referenceLabel, branchLabel, label("Explanation", reason), submit);
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    save(draft => {
+      const chosenBasis = outcome.value === "not_applicable" ? "reviewer_assessment" : basis.value;
+      draft.gates[term.id] = {
+        outcome: outcome.value, basis: chosenBasis, reference: referenceLabel.hidden ? "" : reference.value,
+        rationale: reason.value.trim(), alternative_id: branchLabel.hidden ? null : branch.value || null,
+      };
+      if (chosenBasis === "approved_evidence" && reference.value && outcome.value === "met") draft.links[term.id] = reference.value;
+    }, "Eligibility answer saved.");
+  });
+  details.append(form);
+  return details;
+}
+
+function filePath(stage, id, format) {
+  return ["/files", stage, id, format].join("/");
+}
+
+function reviewList(title, bullets, parent) {
+  if (!bullets.length) return;
+  const section = node("section");
+  const list = node("ul", undefined, "review-list");
+  list.append(...bullets.map(text => node("li", text)));
+  section.append(node("h3", title), list);
+  parent.append(section);
+}
+
+function renderReview() {
+  const {draft, job, review} = state;
+  byId("review-subtitle").textContent = [draft.posting.title, draft.posting.employer].filter(Boolean).join(" · ");
+  byId("page-limit").value = String(draft.page_limit);
+  const left = byId("resume-view"), right = byId("review-controls");
+  left.replaceChildren();
+  right.replaceChildren();
+  if (review?.state === "released") {
+    left.append(node("h2", "Verified export"), node("p", "These files match the approved preview.", "muted"));
+    const downloads = node("div", undefined, "actions");
+    downloads.append(link("Download PDF", filePath("release", review.id, "pdf"), "primary"),
+                     link("Download Word", filePath("release", review.id, "docx")),
+                     link("Download text", filePath("release", review.id, "txt")));
+    left.append(downloads);
+    right.append(node("h2", "Review complete"), node("p", "A change to the posting or career evidence requires a new preview."));
+    return;
+  }
+  if (review?.state === "preview") {
+    left.append(node("h2", "Exact résumé preview"));
+    const paths = node("div", undefined, "actions");
+    const pdf = filePath("preview", review.id, "pdf");
+    paths.append(link("Open PDF preview", pdf), link("Open Word preview", filePath("preview", review.id, "docx")));
+    const preview = node("iframe");
+    preview.title = "Exact PDF preview";
+    preview.src = pdf;
+    left.append(paths, preview);
+    right.append(node("h2", "Decisions you still owe"),
+                 node("p", "PDF page count: " + review.pdf_pages + ". Open the Word preview to check its pagination."));
+    reviewList("Required items the draft leaves out", review.required_gaps, right);
+    reviewList("Preferred experience left out", review.preferred_gaps, right);
+    const form = node("form");
+    const [gapLabel, gap] = toggleGroup("I acknowledge the required items listed above.");
+    if (review.required_gaps.length) { gap.required = true; form.append(gapLabel); }
+    const pages = newSelect([["", "Choose an observed page count"], ["1", "1 page"], ["2", "2 pages"]], "", true);
+    form.append(label("Pages shown in Word", pages));
+    const [layoutLabel, layout] = toggleGroup("I reviewed the exact wording, links, and layout.");
+    layout.required = true;
+    const submit = node("button", "Approve and export", "primary");
+    submit.type = "submit";
+    form.append(layoutLabel, submit);
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      perform(() => request("/api/release", {
+        version: state.version, preview_sha256: review.preview_sha256, approved_layout: layout.checked,
+        acknowledged_gaps: gap.checked, word_pages: Number(pages.value),
+      }), "PDF and Word exports verified.", "Verifying the final export…");
+    });
+    right.append(form);
+    return;
+  }
+
+  left.append(node("p", "Working draft", "caption"), node("h2", draft.name || "Your name", "sheet-heading"));
+  if (draft.contacts.length) left.append(node("p", draft.contacts.join(" / "), "muted"));
+  if (!draft.selected.length) left.append(node("p", "Select experience from the keyword bank or career history.", "hint"));
+  const credentials = draft.credentials.filter(item => draft.selected_credentials.includes(item.id));
+  if (credentials.length) reviewList("Credentials", credentials.map(item => item.text), left);
+  for (const role of sortedRoles(draft.roles)) {
+    const facts = draft.facts.filter(fact => fact.role_id === role.id && draft.selected.includes(fact.id));
+    if (!facts.length) continue;
+    const entry = node("div", undefined, "resume-role");
+    entry.append(node("h3", role.title), node("p", role.organization + " · " + role.start + " – " + (role.end || "Present"), "hint"));
+    const list = node("ul");
+    list.append(...facts.map(fact => node("li", state.fact_text[fact.id])));
+    entry.append(list);
+    left.append(entry);
+  }
+  right.append(node("h2", "Decisions you still owe"));
+  if (["unavailable", "release_unverified"].includes(review?.state)) {
+    right.append(node("p", "The retained review cannot verify. Check the local sources or change a draft input to start a fresh review.", "notice warning"));
+  }
+  const requirements = [];
+  if (!draft.posting.title || !draft.posting.employer || draft.posting.text.trim().length < 100) requirements.push("Paste the full posting and add the employer and job title.");
+  if (draft.posting.text && (!job.terms.length || job.unresolved.length)) requirements.push("Review the open passages in the keyword bank.");
+  if (job.federal.length) requirements.push("This federal posting needs manual review.");
+  if (!draft.name) requirements.push("Save your name in Career history.");
+  if (!draft.selected.length) requirements.push("Select at least one evidence bullet.");
+  const gates = job.terms.filter(term => term.kind === "hard_gate");
+  const unanswered = gates.some(term => !["met", "not_applicable"].includes(draft.gates[term.id]?.outcome));
+  if (unanswered) requirements.push("Resolve the eligibility questions below to continue.");
+  reviewList("Before an exact preview", requirements, right);
+  for (const gate of gates) right.append(gateForm(gate));
+  const form = node("form");
+  const [jobLabel, reviewedJob] = toggleGroup("I reviewed the exact posting and its classifications.");
+  const [evidenceLabel, reviewedEvidence] = toggleGroup("I confirm these career facts and contact details for this résumé.");
+  const [eligibilityLabel, reviewedEligibility] = toggleGroup("I confirm my saved eligibility answers.");
+  reviewedJob.required = reviewedEvidence.required = true;
+  form.append(jobLabel, evidenceLabel);
+  if (gates.length) { reviewedEligibility.required = true; form.append(eligibilityLabel); }
+  const submit = node("button", "Generate exact preview", "primary");
+  submit.type = "submit";
+  submit.disabled = Boolean(requirements.length) || ["unavailable", "release_unverified"].includes(review?.state);
+  form.append(submit);
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    perform(() => request("/api/preview", {
+      version: state.version, reviewed_job: reviewedJob.checked,
+      reviewed_evidence: reviewedEvidence.checked, reviewed_eligibility: reviewedEligibility.checked,
+    }), "Preview generated. Inspect both files before approving the export.", "Preparing the exact preview…");
+  });
+  right.append(form);
+}
+
+function loadPostingFile(file) {
+  if (!file) return;
+  if (!file.name.toLowerCase().endsWith(".txt") || file.size > 1000000) {
+    showFeedback("Choose a UTF-8 text file under 1 MB, or paste the posting directly.", true);
+    return;
+  }
+  file.text().then(text => {
+    postingForm.elements.text.value = text;
+    showFeedback("Posting loaded. Add the job title and employer, then find keywords.");
+  }).catch(() => showFeedback("Could not read that file.", true));
+}
+
+for (const control of document.querySelectorAll("[data-page]")) {
+  control.addEventListener("click", () => navigate(control.dataset.page));
+}
+byId("open-review").addEventListener("click", () => navigate("review"));
+postingForm.addEventListener("submit", event => {
+  event.preventDefault();
+  const posting = Object.fromEntries(new FormData(postingForm));
+  if (posting.text.trim().length < 100) { showFeedback("Paste more of the original posting.", true); return; }
+  activeTerm = undefined;
+  byId("keyword-filter").value = "";
+  save(draft => { draft.posting = posting; }, "Posting saved. Review the terms and match your evidence.")
+    .then(saved => { if (saved) { byId("posting-box").open = false; termForNewFact = undefined; } });
+});
+byId("sample-posting").addEventListener("click", () => {
+  postingForm.elements.title.value = "Operations Coordinator";
+  postingForm.elements.employer.value = "Northfield Co-op";
+  postingForm.elements.text.value = samplePosting;
+  postingForm.elements.text.focus();
+});
+byId("job-file").addEventListener("change", event => loadPostingFile(event.target.files[0]));
+const dropzone = document.querySelector(".dropzone");
+dropzone.addEventListener("dragover", event => { event.preventDefault(); dropzone.classList.add("is-dragging"); });
+dropzone.addEventListener("dragleave", () => dropzone.classList.remove("is-dragging"));
+dropzone.addEventListener("drop", event => {
+  dropzone.classList.remove("is-dragging");
+  if (event.dataTransfer.files.length) { event.preventDefault(); loadPostingFile(event.dataTransfer.files[0]); }
+});
+byId("copy-terms").addEventListener("click", async () => {
+  try {
+    const phrases = state.job.terms.filter(item => state.draft.links[item.id]).map(item => item.quote);
+    await navigator.clipboard.writeText(phrases.join("\n"));
+    showFeedback("Linked terms copied.");
+  } catch {
+    showFeedback("Clipboard access is unavailable. Select and copy the terms from the keyword bank.", true);
+  }
+});
+byId("keyword-filter").addEventListener("input", renderJob);
+byId("manual-term-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const id = crypto.randomUUID();
+  const term = { ...Object.fromEntries(new FormData(form)), id };
+  activeTerm = id;
+  save(draft => { draft.manual_terms.push(term); }, "Passage added to the keyword bank.").then(saved => { if (saved) form.reset(); });
+});
+identityForm.addEventListener("submit", event => {
+  event.preventDefault();
+  save(draft => {
+    draft.name = identityForm.elements.name.value.trim();
+    draft.contacts = identityForm.elements.contacts.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  }, "Contact details saved.");
+});
+byId("new-role").addEventListener("click", () => {
+  activeRole = activeFact = undefined;
+  fillRoleForm();
+  fillFactForm();
+  renderHistory();
+  roleForm.elements.title.focus();
+});
+roleForm.elements.current.addEventListener("change", reflectCurrent);
+roleForm.addEventListener("submit", event => {
+  event.preventDefault();
+  const id = activeRole || crypto.randomUUID();
+  const data = Object.fromEntries(new FormData(roleForm));
+  const values = { id, title: data.title.trim(), organization: data.organization.trim(),
+    start: data.start.trim(), end: roleForm.elements.current.checked ? null : data.end.trim() };
+  const adding = !activeRole;
+  save(draft => {
+    const old = draft.roles.findIndex(role => role.id === id);
+    if (old === -1) draft.roles.push(values);
+    else draft.roles[old] = values;
+  }, adding ? "Role saved. Add an evidence bullet to use it in a résumé." : "Role saved.").then(saved => {
+    if (!saved) return;
+    activeRole = id;
+    fillRoleForm();
+    if (adding) { activeFact = undefined; fillFactForm(); }
+    renderHistory();
+    if (adding) factForm.elements.action.focus();
+  });
+});
+byId("remove-role").addEventListener("click", () => {
+  if (!activeRole || !confirm("Remove this role and all of its evidence bullets?")) return;
+  const id = activeRole;
+  save(draft => {
+    const removed = new Set(draft.facts.filter(item => item.role_id === id).map(item => item.id));
+    draft.roles = draft.roles.filter(item => item.id !== id);
+    draft.facts = draft.facts.filter(item => !removed.has(item.id));
+    pruneFacts(draft, removed);
+  }, "Role removed.").then(saved => {
+    if (!saved) return;
+    activeRole = activeFact = undefined;
+    fillRoleForm();
+    fillFactForm();
+    renderHistory();
+  });
+});
+byId("new-fact").addEventListener("click", () => { activeFact = undefined; fillFactForm(); renderHistory(); factForm.elements.action.focus(); });
+factForm.addEventListener("submit", event => {
+  event.preventDefault();
+  if (!activeRole) return;
+  const fact = { ...Object.fromEntries(new FormData(factForm)), id: activeFact || crypto.randomUUID(), role_id: activeRole };
+  const term = termForNewFact;
+  save(draft => {
+    const old = draft.facts.findIndex(item => item.id === fact.id);
+    if (old === -1) draft.facts.push(fact);
+    else {
+      const linked = new Set([fact.id]);
+      const previouslySelected = draft.selected.includes(fact.id);
+      if (["action", "tool", "result"].some(field => draft.facts[old][field] !== fact[field])) pruneFacts(draft, linked);
+      if (previouslySelected && !draft.selected.includes(fact.id)) draft.selected.push(fact.id);
+      draft.facts[old] = fact;
+    }
+    if (term) {
+      draft.links[term] = fact.id;
+      if (!draft.selected.includes(fact.id)) draft.selected.push(fact.id);
+    }
+  }, term ? "Evidence saved and linked." : "Evidence saved.").then(saved => {
+    if (!saved) return;
+    termForNewFact = activeFact = undefined;
+    fillFactForm();
+    if (term) { activeTerm = term; navigate("job"); showFeedback("Evidence linked and included in the draft."); }
+    else renderHistory();
+  });
+});
+byId("remove-fact").addEventListener("click", () => {
+  if (!activeFact || !confirm("Remove this evidence bullet?")) return;
+  const id = activeFact;
+  save(draft => { draft.facts = draft.facts.filter(item => item.id !== id); pruneFacts(draft, new Set([id])); },
+       "Evidence removed.").then(saved => { if (saved) { activeFact = undefined; fillFactForm(); renderHistory(); } });
+});
+credentialForm.addEventListener("submit", event => {
+  event.preventDefault();
+  const item = { ...Object.fromEntries(new FormData(credentialForm)), id: activeCredential || crypto.randomUUID() };
+  save(draft => {
+    const index = draft.credentials.findIndex(record => record.id === item.id);
+    if (index < 0) draft.credentials.push(item);
+    else {
+      draft.credentials[index] = item;
+      for (const [key, answer] of Object.entries(draft.gates)) if (answer.reference === item.id) delete draft.gates[key];
+    }
+  }, "Credential saved.").then(saved => { if (saved) resetCredential(); });
+});
+byId("page-limit").addEventListener("change", event => {
+  const value = Number(event.target.value);
+  save(draft => { draft.page_limit = value; }, "Page limit saved.");
+});
+
+request("/api/state").then(response => {
+  state = response;
+  for (const [field, value] of Object.entries(state.draft.posting)) postingForm.elements[field].value = value;
+  byId("posting-box").open = !state.draft.posting.text;
+  fillIdentityForm();
+  activeRole = sortedRoles(state.draft.roles)[0]?.id;
+  fillRoleForm();
+  renderPage();
+}).catch(error => showFeedback(error.message, true));

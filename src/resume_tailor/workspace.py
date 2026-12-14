@@ -1,0 +1,447 @@
+"""Private workspace and human review actions for the browser interface."""
+
+import json
+from collections import defaultdict
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Annotated, Literal
+from uuid import uuid4
+
+from pydantic import Field, StringConstraints, model_validator
+
+from .contracts import (
+    Candidate, Contract, Credential, EligibilityDisposition, EligibilityReview, Evidence, FinalCoverage,
+    Id, Identity, IntakeReview, JobProfile, Kind, Line, Request, Requirement, Role, Source, subject_fields,
+)
+from .eligibility import _credential_kind
+from .intake import analyze, findings
+from .operator_review import ReviewRun, _materialize, _save, prepare_review, verified_status
+from .pipeline import (
+    assess, check_eligibility, create_build, digest, encoded, load, preview, release, write_json,
+)
+from .qualification import education_alternatives, federal_reasons
+from .review_draft import ReviewSelection
+
+LocalText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=400)]
+FORMATS = ("pdf", "docx", "txt")
+
+
+class Posting(Contract):
+    title: LocalText = ""
+    employer: LocalText = ""
+    text: Annotated[str, StringConstraints(max_length=250_000)] = ""
+
+    def normalized(self) -> str:
+        return self.text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+class Classification(Contract):
+    kind: Literal["required", "preferred", "responsibility", "hard_gate", "context"]
+    reason: LocalText = ""
+
+
+class ManualRequirement(Contract):
+    id: Id
+    quote: Line
+    kind: Kind
+
+
+class CareerRole(Contract):
+    id: Id
+    title: Line
+    organization: Line
+    start: Line
+    end: Line | None
+
+    def record(self, locator: str) -> Role:
+        return Role(id=self.id, official_title=self.title, organization=self.organization,
+                    start_date=self.start, end_date=self.end, source_id="career", locator=locator)
+
+    @model_validator(mode="after")
+    def valid_dates(self):
+        self.record("line 1")
+        return self
+
+
+class CareerFact(Contract):
+    id: Id
+    role_id: Id
+    action: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=170)]
+    tool: Annotated[str, StringConstraints(strip_whitespace=True, max_length=75)] = ""
+    result: Annotated[str, StringConstraints(strip_whitespace=True, max_length=125)] = ""
+
+    def claim(self) -> str:
+        main = self.action.rstrip(".")
+        if self.tool:
+            main += " using " + self.tool.rstrip(".")
+        if self.result:
+            main += ", " + self.result.rstrip(".")
+        return main + "."
+
+
+class CareerCredential(Contract):
+    id: Id
+    kind: Literal["education", "licensure"]
+    text: Line
+
+
+class GateAnswer(Contract):
+    outcome: Literal["met", "unmet", "unknown", "not_applicable"]
+    basis: Literal["candidate_attestation", "approved_evidence", "approved_credential", "reviewer_assessment"]
+    reference: LocalText = ""
+    rationale: LocalText = ""
+    alternative_id: Id | None = None
+
+
+class Draft(Contract):
+    posting: Posting = Posting()
+    name: LocalText = ""
+    contacts: tuple[Line, ...] = Field(default=(), max_length=6)
+    roles: tuple[CareerRole, ...] = Field(default=(), max_length=100)
+    facts: tuple[CareerFact, ...] = Field(default=(), max_length=400)
+    credentials: tuple[CareerCredential, ...] = Field(default=(), max_length=40)
+    links: dict[Id, Id] = Field(default_factory=dict, max_length=120)
+    classifications: dict[Id, Classification] = Field(default_factory=dict, max_length=120)
+    manual_terms: tuple[ManualRequirement, ...] = Field(default=(), max_length=120)
+    selected: tuple[Id, ...] = Field(default=(), max_length=100)
+    selected_credentials: tuple[Id, ...] = Field(default=(), max_length=40)
+    gates: dict[Id, GateAnswer] = Field(default_factory=dict, max_length=120)
+    page_limit: Literal[1, 2] = 1
+
+    @property
+    def version(self) -> str:
+        return digest(encoded(self))
+
+    @model_validator(mode="after")
+    def valid_references(self):
+        roles = {role.id for role in self.roles}
+        facts = {fact.id for fact in self.facts}
+        credentials = {record.id for record in self.credentials}
+        if (len(roles), len(facts), len(credentials)) != (len(self.roles), len(self.facts), len(self.credentials)):
+            raise ValueError("Timeline records must have distinct IDs.")
+        if any(fact.role_id not in roles for fact in self.facts):
+            raise ValueError("Every evidence bullet needs a timeline role.")
+        if set(self.selected) - facts or set(self.links.values()) - facts:
+            raise ValueError("A selected or linked evidence bullet is missing.")
+        if set(self.selected_credentials) - credentials:
+            raise ValueError("A selected credential is missing.")
+        if len(self.selected) != len(set(self.selected)) or len(self.selected_credentials) != len(set(self.selected_credentials)):
+            raise ValueError("Select each evidence item only once.")
+        return self
+
+
+class ReviewConfirmation(Contract):
+    version: Line
+    reviewed_job: Literal[True]
+    reviewed_evidence: Literal[True]
+    reviewed_eligibility: bool = False
+
+
+class ReleaseConfirmation(Contract):
+    version: Line
+    preview_sha256: Line
+    approved_layout: Literal[True]
+    acknowledged_gaps: bool = False
+    word_pages: Literal[1, 2]
+
+
+def job_profile(draft: Draft) -> tuple[JobProfile, dict, list[dict]]:
+    raw = draft.posting.normalized()
+    proposals, _ = analyze(raw)
+    profile = JobProfile(
+        snapshot_sha256=digest(raw.encode()), title=draft.posting.title or "Untitled role",
+        employer=draft.posting.employer or "Unspecified employer", requirements=proposals,
+    )
+    source_rows = {row["id"]: row for row in findings(raw, profile)}
+    by_span = {(item.start, item.end): item for item in proposals}
+    exclusions = {}
+    for key, choice in draft.classifications.items():
+        row = source_rows.get(key)
+        if not row:
+            raise ValueError("A classification belongs to a different posting. Reopen the posting and review its spans.")
+        span = row["start"], row["end"]
+        if choice.kind == "context":
+            if row["source_kind"] in {"hard_gate", "required"} or row.get("alternative_branches"):
+                raise ValueError("Keep the required condition or eligibility gate in the job profile.")
+            if not choice.reason:
+                raise ValueError("Give a reason for treating a posting span as context.")
+            exclusions[key] = choice.reason
+            by_span.pop(span, None)
+            continue
+        kind: Kind = choice.kind
+        if row["source_kind"] in {"hard_gate", "required"} and kind not in {"hard_gate", row["source_kind"]}:
+            raise ValueError("Keep the required condition or eligibility gate in the job profile.")
+        if (row["source_kind"] == "hard_gate" or row.get("alternative_branches")) and kind != "hard_gate":
+            raise ValueError("Keep this eligibility gate in the job profile.")
+        if row["source_kind"] is None and kind == "responsibility":
+            exclusions[key] = "The operator classified this passage as a job duty."
+        existing = by_span.get(span)
+        by_span[span] = Requirement(id=existing.id if existing else key, kind=kind,
+                                   quote=row["quote"], concept=row["quote"].rstrip(".") or row["quote"],
+                                   start=span[0], end=span[1])
+    for item in draft.manual_terms:
+        start = raw.find(item.quote)
+        if start < 0 or raw.find(item.quote, start + 1) >= 0:
+            raise ValueError("Copy a unique, exact passage from the posting for each manually added term.")
+        end = start + len(item.quote)
+        if (start, end) in by_span:
+            raise ValueError("That exact passage already appears in the keyword bank.")
+        by_span[start, end] = Requirement(id=item.id, quote=item.quote, kind=item.kind, start=start, end=end,
+                                        concept=item.quote.rstrip(".") or item.quote)
+    profile = JobProfile.model_validate({
+        **profile.model_dump(), "requirements": sorted(by_span.values(), key=lambda item: item.start),
+    })
+    return profile, exclusions, findings(raw, profile, exclusions)
+
+
+def job_view(draft: Draft) -> dict:
+    profile, _, source_rows = job_profile(draft)
+    terms = []
+    for term in profile.requirements:
+        branches = education_alternatives(term.quote, term.start)
+        row = {
+            **term.model_dump(), "source_id": f"span-{term.start}-{term.end}",
+            "credential_kind": _credential_kind(term.quote) if term.kind == "hard_gate" and not branches else None,
+            "alternatives": [branch.payload() for branch in branches],
+        }
+        terms.append(row)
+    return {
+        "terms": terms,
+        "unresolved": [row for row in source_rows if row["status"] == "unresolved"],
+        "federal": federal_reasons(draft.posting.normalized(), "private_sector_general"),
+    }
+
+
+def candidate_bundle(draft: Draft, profile: JobProfile) -> tuple[Candidate, Identity, str]:
+    lines = []
+    roles, evidence, credentials = [], [], []
+    for role in draft.roles:
+        record = role.record(f"line {len(lines) + 1}")
+        lines.append(" | ".join(subject_fields(record)))
+        roles.append(record)
+
+    direct_support = defaultdict(list)
+    by_id = {item.id: item for item in profile.requirements}
+    for requirement_id, evidence_id in draft.links.items():
+        requirement = by_id.get(requirement_id)
+        if not requirement:
+            continue
+        if requirement.kind != "hard_gate":
+            direct_support[evidence_id].append(requirement.concept)
+            continue
+        answer = draft.gates.get(requirement_id)
+        if answer and answer.basis == "approved_evidence" and answer.reference == evidence_id:
+            branches = education_alternatives(requirement.quote, requirement.start)
+            branch = next((part for part in branches if part.id == answer.alternative_id), None)
+            direct_support[evidence_id].append(branch.proof_concept if branch else requirement.concept)
+
+    for fact in draft.facts:
+        claim = fact.claim()
+        evidence.append(Evidence(
+            id=fact.id, role_id=fact.role_id, claim=claim, direct_support=tuple(direct_support[fact.id]),
+            source_id="career", locator=f"line {len(lines) + 1}", status="review", allowed_uses=("reference",),
+        ))
+        lines.append(claim)
+    for item in draft.credentials:
+        credentials.append(Credential(
+            id=item.id, kind=item.kind, text=item.text, source_id="career", locator=f"line {len(lines) + 1}",
+            status="review", allowed_uses=("reference",),
+        ))
+        lines.append(item.text)
+    source = "\n".join(lines) + "\n"
+    candidate = Candidate(schema_version="0.1", id="local-candidate", roles=tuple(roles), evidence=tuple(evidence),
+                          credentials=tuple(credentials), sources=(Source(id="career", sha256=digest(source.encode())),))
+    return candidate, Identity(candidate_id=candidate.id, name=draft.name, contacts=draft.contacts), source
+
+
+def eligibility_review(draft: Draft, profile: JobProfile, actor: str, confirmed: bool) -> EligibilityReview:
+    gates = [row for row in profile.requirements if row.kind == "hard_gate"]
+    if gates and not confirmed:
+        raise ValueError("Confirm your eligibility answers before generating the final preview.")
+    decisions = []
+    now = datetime.now(UTC)
+    for gate in gates:
+        answer = draft.gates.get(gate.id)
+        if not answer or answer.outcome not in {"met", "not_applicable"}:
+            raise ValueError(f"Eligibility still needs to be resolved: {gate.quote}")
+        if answer.basis == "approved_evidence" and draft.links.get(gate.id) != answer.reference:
+            raise ValueError(f"Link the supporting experience to: {gate.quote}")
+        if answer.basis == "approved_credential" and answer.reference not in {item.id for item in draft.credentials}:
+            raise ValueError(f"Select a saved education or license record for: {gate.quote}")
+        if not answer.rationale:
+            raise ValueError(f"Add a short explanation for: {gate.quote}")
+        decisions.append(EligibilityDisposition(
+            requirement_id=gate.id, outcome=answer.outcome, reviewed_by=actor, reviewed_at=now,
+            rationale=answer.rationale, basis=answer.basis, alternative_id=answer.alternative_id,
+            basis_reference=answer.reference or ("Local candidate attestation" if answer.basis == "candidate_attestation"
+                                                 else "Operator assessment of this posting"),
+        ))
+    return EligibilityReview(job_profile_sha256=digest(encoded(profile)), dispositions=tuple(decisions))
+
+
+class Workspace:
+    def __init__(self, root: Path):
+        self.root = root.resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    def draft(self) -> Draft:
+        path = self.root / "draft.json"
+        return load(Draft, path) if path.is_file() else Draft()
+
+    def save(self, version: str, updated: Draft) -> dict:
+        current = self.require_version(version)
+        if current.posting != updated.posting:
+            # Posting-specific decisions only stay attached to the exact same posting.
+            updated = updated.model_copy(update={"links": {}, "gates": {}, "classifications": {}, "manual_terms": ()})
+        job_profile(updated)
+        _save(self.root / "draft.json", updated)
+        return self.state()
+
+    def require_version(self, version: str) -> Draft:
+        draft = self.draft()
+        if version != draft.version:
+            raise ValueError("This workspace changed. Reload the page before continuing.")
+        return draft
+
+    def active_run(self, draft: Draft) -> ReviewRun | None:
+        record = self.root / "active.json"
+        if not record.is_file():
+            return None
+        active = json.loads(record.read_bytes())
+        if active["version"] != draft.version:
+            return None
+        identifier = active["id"]
+        if valid_run_id(identifier):
+            return ReviewRun(self.root / "runs" / identifier / "builds" / identifier)
+        raise ValueError("The local review record has an invalid ID.")
+
+    def state(self) -> dict:
+        draft = self.draft()
+        return {
+            "draft": draft.model_dump(mode="json"), "version": draft.version,
+            "job": job_view(draft), "review": self.review_state(draft),
+            "fact_text": {fact.id: fact.claim() for fact in draft.facts},
+        }
+
+    def review_state(self, draft: Draft) -> dict | None:
+        try:
+            run = self.active_run(draft)
+            if not run:
+                return None
+            if (run.target / "release").is_dir():
+                status = verified_status(run.target)["state"]
+                return {"id": run.build.name, "state": status}
+            folder = run.target / "preview"
+            if not folder.is_dir():
+                return None
+            manifest = run.check_preview(run.stamp(run.eligible_candidate()))
+            final = load(FinalCoverage, folder / "final-coverage.json")
+            labels = {item.id: item.quote for item in run.profile.requirements}
+            return {
+                "id": run.build.name, "state": "preview",
+                "preview_sha256": digest(encoded(manifest)),
+                "required_gaps": [labels[key] for key in sorted(set(final.required_gaps + final.required_omissions))],
+                "preferred_gaps": [labels[key] for key in final.preferred_omissions],
+                "pdf_pages": json.loads((folder / "validation-report.json").read_bytes())["pdf_pages"],
+            }
+        except (KeyError, ValueError, OSError):
+            return {"state": "unavailable"}
+
+    def prepare(self, draft: Draft, review: ReviewConfirmation) -> ReviewRun:
+        if not draft.posting.title or not draft.posting.employer or len(draft.posting.normalized().strip()) < 100:
+            raise ValueError("Add the role, employer, and full job posting before preparing a preview.")
+        profile, exclusions, spans = job_profile(draft)
+        if federal_reasons(draft.posting.normalized(), "private_sector_general"):
+            raise ValueError("This federal posting needs manual review.")
+        if not profile.requirements or any(row["status"] == "unresolved" for row in spans):
+            raise ValueError("Review the posting and resolve the open passages in the keyword bank.")
+        if not draft.name or not draft.selected:
+            raise ValueError("Add your name and select at least one experience bullet.")
+        candidate, identity, source = candidate_bundle(draft, profile)
+        eligibility = eligibility_review(draft, profile, identity.name, review.reviewed_eligibility)
+        identifier = uuid4().hex
+        base = self.root / "runs" / identifier
+        base.mkdir(parents=True)
+        (base / "career.txt").write_bytes(source.encode())
+        (base / "posting.txt").write_bytes(draft.posting.normalized().encode())
+        for name, value in {
+            "candidate.json": candidate, "identity.json": identity, "profile.json": profile,
+            "selection.json": ReviewSelection(
+                evidence_ids=draft.selected, credential_ids=draft.selected_credentials, sources={"career": "career.txt"},
+            ),
+            "eligibility.json": eligibility,
+            "intake.json": IntakeReview(job_profile_sha256=digest(encoded(profile)), exclusions=exclusions),
+        }.items():
+            write_json(base / name, value)
+        anchor = create_build(
+            base / "builds", base / "candidate.json", base / "identity.json", base / "posting.txt",
+            profile.title, profile.employer, Request(formats=FORMATS, page_limit=draft.page_limit),
+            build_id=identifier,
+        )
+        prepare_review(anchor, profile_path=base / "profile.json", selection_path=base / "selection.json",
+                       eligibility_path=base / "eligibility.json", intake_path=base / "intake.json")
+        _save(self.root / "active.json", {"id": identifier, "version": draft.version})
+        return ReviewRun(anchor)
+
+    def make_preview(self, review: ReviewConfirmation) -> dict:
+        draft = self.require_version(review.version)
+        run = self.active_run(draft) or self.prepare(draft, review)
+        actor = run.identity.name
+        # These are two distinct attestations from the operator's review form.
+        if not run.job_is_recorded():
+            run.save("job", actor)
+        if not run.record("evidence"):
+            run.save("evidence", actor)
+        candidate = run.eligible_candidate()
+        stamp = run.establish_registry(candidate)
+        _materialize(run, candidate)
+        gate_review = eligibility_review(draft, run.profile, actor, review.reviewed_eligibility)
+        unresolved = check_eligibility(run.profile, candidate, assess(run.profile, candidate), gate_review, stamp)
+        if unresolved:
+            raise ValueError("One or more eligibility gates need valid proof.")
+        if not run.check_preview(stamp):
+            proof = run.folder / "eligibility-for-preview.json"
+            _save(proof, gate_review)
+            run.save("eligibility", actor, version=run.eligibility_scope(candidate, stamp),
+                     review=gate_review.model_dump(mode="json"))
+            preview(run.target, [], None, proof, included_evidence_ids=run.selection.evidence_ids,
+                    selected_credential_ids=run.selection.credential_ids)
+        return self.state()
+
+    def publish(self, decision: ReleaseConfirmation) -> dict:
+        draft = self.require_version(decision.version)
+        run = self.active_run(draft)
+        state = self.review_state(draft)
+        if not run or not state:
+            raise ValueError("Generate and review the exact preview before exporting.")
+        if state["state"] == "released":
+            manifest = (run.target / "release" / "build-manifest.json").read_bytes()
+            if json.loads(manifest)["approved_preview_sha256"] == decision.preview_sha256:
+                return self.state()
+        if state["state"] != "preview" or decision.preview_sha256 != state.get("preview_sha256"):
+            raise ValueError("The preview changed. Review the current files before exporting.")
+        final = load(FinalCoverage, run.target / "preview" / "final-coverage.json")
+        gaps = sorted(set(final.required_gaps + final.required_omissions))
+        if gaps and not decision.acknowledged_gaps:
+            raise ValueError("Acknowledge the listed required gaps before exporting.")
+        release(run.target, run.identity.name, decision.preview_sha256, True, decision.word_pages, gaps)
+        return self.state()
+
+    def file(self, stage: str, identifier: str, format_: str) -> bytes:
+        if stage not in {"preview", "release"} or format_ not in FORMATS or not valid_run_id(identifier):
+            raise FileNotFoundError
+        draft = self.draft()
+        run = self.active_run(draft)
+        state = self.review_state(draft)
+        expected = "preview" if stage == "preview" else "released"
+        if not run or run.build.name != identifier or not state or state["state"] != expected:
+            raise FileNotFoundError
+        directory = run.target / "preview" if stage == "preview" else run.target / "release" / "application"
+        path = (directory / f"resume.{format_}").resolve(strict=True)
+        if not path.is_relative_to(self.root):
+            raise FileNotFoundError
+        return path.read_bytes()
+
+
+def valid_run_id(value) -> bool:
+    return isinstance(value, str) and len(value) == 32 and all(char in "0123456789abcdef" for char in value)

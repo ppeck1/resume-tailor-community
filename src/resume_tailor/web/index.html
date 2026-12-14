@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="local-session" content="LOCAL_SESSION_TOKEN">
+  <title>Resume Tailor</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to workspace</a>
+  <aside class="sidebar">
+    <div class="brand"><span aria-hidden="true">R</span> Resume Tailor</div>
+    <nav aria-label="Workspace">
+      <button data-page="job" aria-current="page" type="button">Job workspace</button>
+      <button data-page="history" type="button">Career history</button>
+      <button data-page="review" type="button">Review &amp; export</button>
+    </nav>
+    <p class="local-note">Files are saved on this device.</p>
+  </aside>
+  <main id="main">
+    <div id="message" role="status" class="message" hidden></div>
+    <div id="error" role="alert" class="error" hidden></div>
+    <section data-view="job" aria-labelledby="job-title">
+      <header class="page-head">
+        <div><h1 id="job-title">Tailor to a job</h1><p id="job-subtitle">Start with the full job posting.</p></div>
+        <button type="button" class="secondary" id="open-review">Review résumé</button>
+      </header>
+      <details class="panel posting" id="posting-box" open>
+        <summary id="posting-summary">Paste or drop a job posting</summary>
+        <form id="posting-form">
+          <div class="fields two">
+            <label>Job title<input name="title" maxlength="400" required placeholder="Operations Coordinator"></label>
+            <label>Employer<input name="employer" maxlength="400" required placeholder="Northfield Co-op"></label>
+          </div>
+          <label class="dropzone">Posting text
+            <textarea name="text" required minlength="100" maxlength="250000" rows="7"
+              placeholder="Paste the full posting, including the requirements, location, and schedule."></textarea>
+          </label>
+          <div class="actions wrap">
+            <label class="secondary file-button">Choose a text file<input id="job-file" type="file" accept=".txt,text/plain"></label>
+            <button type="button" class="quiet" id="sample-posting">Use a sample posting</button>
+            <button type="submit" class="primary push">Find keywords</button>
+          </div>
+        </form>
+      </details>
+      <div id="job-work" class="split" hidden>
+        <section aria-labelledby="bank-title">
+          <header class="section-head"><h2 id="bank-title">Keyword bank</h2><button class="quiet" id="copy-terms" type="button">Copy linked terms</button></header>
+          <label class="keyword-filter">Find a word or phrase<input type="search" id="keyword-filter" placeholder="Example: Excel"></label>
+          <div id="keyword-list" class="term-list"></div>
+          <details class="manual-term">
+            <summary>Add a passage from the posting</summary>
+            <form id="manual-term-form">
+              <label>Exact words from the posting<input name="quote" maxlength="400" required></label>
+              <label>Category<select name="kind"><option value="required">Required</option><option value="preferred">Preferred</option><option value="responsibility">Duty</option><option value="hard_gate">Eligibility</option></select></label>
+              <button class="secondary" type="submit">Add to keyword bank</button>
+            </form>
+          </details>
+        </section>
+        <section id="keyword-detail" class="panel term-detail" aria-label="Keyword evidence"></section>
+      </div>
+    </section>
+
+    <section data-view="history" aria-labelledby="history-title" hidden>
+      <header class="page-head">
+        <div><h1 id="history-title">Career history</h1><p>Save your experience once. Choose what to use for each job.</p></div>
+        <button class="primary" id="new-role" type="button">Add a role</button>
+      </header>
+      <details class="panel" id="identity-box" open>
+        <summary>Résumé contact details</summary>
+        <form id="identity-form">
+          <div class="fields two">
+            <label>Name<input name="name" required maxlength="400" autocomplete="name"></label>
+            <label>Contact details <span class="muted">· one per line</span>
+              <textarea name="contacts" rows="3" placeholder="Email, phone, location, or website"></textarea>
+            </label>
+          </div>
+          <button class="secondary" type="submit">Save contact details</button>
+        </form>
+      </details>
+      <div class="split history-split">
+        <section aria-labelledby="timeline-title">
+          <h2 id="timeline-title">Work timeline</h2>
+          <div id="role-list" class="term-list"></div>
+        </section>
+        <div class="stack">
+          <form id="role-form" class="panel">
+            <h2 id="role-form-title">Add a role</h2>
+            <div class="fields two">
+              <label>Role title<input name="title" required maxlength="400"></label>
+              <label>Organization<input name="organization" required maxlength="400"></label>
+              <label>Start date<input name="start" required pattern="\d{4}(-\d{2}(-\d{2})?)?" placeholder="YYYY or YYYY-MM"></label>
+              <label>End date<input name="end" required pattern="\d{4}(-\d{2}(-\d{2})?)?" placeholder="YYYY or YYYY-MM"></label>
+            </div>
+            <label class="check"><input type="checkbox" name="current"> I currently work here</label>
+            <div class="actions"><button class="primary" type="submit">Save role</button><button class="quiet" id="remove-role" type="button" hidden>Remove role</button></div>
+          </form>
+          <section id="role-evidence" class="panel" aria-labelledby="evidence-title" hidden>
+            <header class="section-head"><h2 id="evidence-title">Evidence bullets</h2><button id="new-fact" class="quiet" type="button">Add evidence</button></header>
+            <div id="fact-list"></div>
+            <form id="fact-form">
+              <p id="link-context" class="callout" hidden></p>
+              <label>What did you do?<input name="action" required maxlength="170" placeholder="Prepared weekly inventory reports"></label>
+              <div class="fields two">
+                <label>Tool or process <span class="muted">· optional</span><input name="tool" maxlength="75" placeholder="Excel"></label>
+                <label>Result <span class="muted">· optional</span><input name="result" maxlength="125" placeholder="helping managers spot stock discrepancies"></label>
+              </div>
+              <div class="actions"><button class="primary" type="submit" id="save-fact">Save evidence</button><button class="quiet" id="remove-fact" type="button" hidden>Remove evidence</button></div>
+            </form>
+          </section>
+        </div>
+      </div>
+      <details class="panel" id="credentials-box">
+        <summary>Education and licenses</summary>
+        <div id="credential-list"></div>
+        <form id="credential-form">
+          <div class="fields two">
+            <label>Type<select name="kind"><option value="education">Education</option><option value="licensure">License</option></select></label>
+            <label>Display text<input name="text" required maxlength="400" placeholder="Degree, institution, or license and jurisdiction"></label>
+          </div>
+          <button class="secondary" id="save-credential" type="submit">Add credential</button>
+        </form>
+      </details>
+    </section>
+
+    <section data-view="review" aria-labelledby="review-title" hidden>
+      <header class="page-head">
+        <div><h1 id="review-title">Review &amp; export</h1><p id="review-subtitle"></p></div>
+        <label class="inline-field">Page limit<select id="page-limit"><option value="1">1 page</option><option value="2">2 pages</option></select></label>
+      </header>
+      <div class="split review-split">
+        <section id="resume-view" class="panel resume-view" aria-label="Résumé preview"></section>
+        <section id="review-controls" class="panel stack" aria-label="Review decisions"></section>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

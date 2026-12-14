@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "resume-tailor-local"
-version = "0.2.2"
+version = "0.3.0"
 requires-python = ">=3.11"
 dependencies = ["pydantic==2.10.3"]
 
@@ -15,9 +15,13 @@ dev = ["pytest>=8,<10"]
 
 [project.scripts]
 resume-pipeline = "resume_tailor.cli:main"
+resume-tailor = "resume_tailor.desktop:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+resume_tailor = ["web/*.html", "web/*.css", "web/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
