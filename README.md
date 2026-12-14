@@ -20,6 +20,8 @@ Try the full practice application in the app before adding your own information.
 
 ## Open the app
 
+The current Windows download is **0.5.0**. The walkthrough below shows the **0.6.0** release candidate. To try 0.6.0 now, [build the Windows executable](#build-the-windows-executable).
+
 On 64-bit Windows, download **ResumeTailor.exe** and double-click it. The app opens in your browser. Keep the Resume Tailor window open while you work. The executable includes Python and the document tools. [Download ResumeTailor.exe](https://github.com/ppeck1/resume-tailor-community/releases/latest/download/ResumeTailor.exe)
 
 Windows may show a warning because the executable is unsigned. The release page lists the file's SHA-256 checksum if you want to check your download.
