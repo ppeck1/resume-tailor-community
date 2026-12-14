@@ -1,11 +1,11 @@
 """Conservative type and subject checks for operator-reviewed eligibility proof."""
 import re
 
-from .contracts import Candidate, Coverage, EligibilityReview, JobProfile, WorkSample
-from .qualification import education_alternatives
+from .contracts import Candidate, Coverage, EligibilityReview, JobProfile, Requirement, WorkSample
+from .qualification import Branch, education_alternatives
 
 LICENSE = re.compile(r"\blicen[cs](?:e|es|ure)\b", re.I)
-DEGREE = re.compile(r"\b(?:degree|diploma|bsn|adn|doctorate)\b|"
+DEGREE = re.compile(r"\b(?:degree|diploma|bsn|adn|asn|doctorate)\b|"
                     r"\b(?:bachelor|master|associate)['’]s\b", re.I)
 SUBJECTS = {
     "rn": r"\brn\b|\bregistered nurses?\b",
@@ -13,9 +13,10 @@ SUBJECTS = {
     "emt": r"\bemt(?:-b)?\b|\bemergency medical technician\b",
     "pharmacist": r"\bpharmacist\b",
     "bsn": r"\bbsn\b|\bbachelor\b.{0,35}\bnursing\b|\bbs in nursing\b",
-    "adn": r"\badn\b|\bassociate\b.{0,35}\bnursing\b|\bas in nursing\b",
+    "adn": r"\b(?:adn|asn)\b|\bassociate(?:['’]?s)?\b.{0,35}\bnursing\b|"
+           r"\ba\.?(?:a\.?)?s\.?\s+in\s+nursing\b",
     "bachelor": r"\bbachelor\b|\bbsn\b|\bb\.?s\.?\b|\bb\.?a\.?\b",
-    "associate": r"\bassociate\b|\badn\b|\ba\.?s\.?\b",
+    "associate": r"\b(?:associate(?:['’]?s)?|adn|asn)\b|\ba\.?(?:a\.?)?s\.?\b",
     "master": r"\bmaster\b|\b(?:msn|mba)\b",
     "doctor": r"\b(?:ph\.?d\.?|doctorate|doctoral)\b",
 }
@@ -29,6 +30,10 @@ _STATE_CODES = ("AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA 
                 " NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC").split()
 _STATE_NAMES = dict(zip(_STATE_CODES, STATES.split("|"), strict=True))
 REGION = re.compile(r"\b(?:" + "|".join(sorted(_STATE_NAMES.values(), key=len, reverse=True)) + r")\b", re.I)
+UNREQUIRED_REGION = re.compile(
+    r"\b(?:does not have to be|need not be)\s+(?:issued in\s+|in\s+)?(?:"
+    + REGION.pattern + r"|\b(?:" + "|".join(_STATE_CODES) + r")\b)", re.I,
+)
 CODE_CONTEXT = re.compile(r"\b(?:licen[cs]e (?:in|for)|licensed in|in the state of) ([A-Z]{2})\b|"
                           r"\b([A-Z]{2}) (?:RN|LPN|LVN|EMT)\b")
 
@@ -73,16 +78,29 @@ def _matches_credential(gate: str, concept: str, record: str, kind: str) -> bool
         if field and compare(field[1]) not in compare(record):
             return False
     if kind == "licensure":
-        if re.search(r"\b(?:expired|inactive|suspended|revoked|restricted|not current|not active)\b", record, re.I):
+        if re.search(r"\b(?:expired|inactive|suspended|revoked|restricted|"
+                     r"(?:not (?:currently )?|no longer )(?:current|active|valid))\b", record, re.I):
             return False
         for pattern in (r"\b(?:active|current|valid)\b", r"\bunrestricted\b",
                         r"\b(?:compact|multi[ -]?state)\b"):
             if re.search(pattern, gate, re.I) and not re.search(pattern, record, re.I):
                 return False
-        regions = _regions(gate)
+        regions = _regions(UNREQUIRED_REGION.sub("", gate))
         if regions and not regions.issubset(_regions(record)):
             return False
     return True
+
+
+def require_credential_match(gate: Requirement, branch: Branch | None, kind: str, text: str) -> None:
+    quote = branch.quote if branch else gate.quote
+    concept = branch.proof_concept if branch else gate.concept
+    subject = "education" if branch and branch.kind == "education" else _credential_kind(quote)
+    requirement = concept if branch and branch.requires_rn_license else quote
+    if kind == subject and _matches_credential(requirement, concept, text, kind):
+        return
+    if subject == kind == "licensure" and _matches_credential(requirement, concept, f"Active {text}", kind):
+        raise ValueError("The posting asks for a current license. Verify its status and update the saved license record.")
+    raise ValueError(f"{gate.id} cites a credential that does not match the gate's subject or scope")
 
 
 def checked_gates(profile: JobProfile, candidate: Candidate, coverage: Coverage,
@@ -139,15 +157,7 @@ def checked_gates(profile: JobProfile, candidate: Candidate, coverage: Coverage,
             proof = credentials.get(ref)
             if proof is None:
                 raise ValueError(f"{gate.id} cites an unavailable registry-approved credential")
-            credential_requirement = concept if branch and branch.requires_rn_license else quote
-            if proof.kind != subject or not _matches_credential(credential_requirement, concept, proof.text, proof.kind):
-                if subject == proof.kind == "licensure" and _matches_credential(
-                    credential_requirement, concept, f"Active {proof.text}", proof.kind,
-                ):
-                    raise ValueError(
-                        "The posting asks for a current license. Verify its status and update the saved license record."
-                    )
-                raise ValueError(f"{gate.id} cites a credential that does not match the gate's subject or scope")
+            require_credential_match(gate, branch, proof.kind, proof.text)
             if disposition.outcome == "met" and subject == "licensure" and re.search(SUBJECTS["rn"], quote, re.I):
                 rn_license_verified = True
         elif disposition.outcome == "met" and subject:

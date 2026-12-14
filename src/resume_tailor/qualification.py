@@ -8,7 +8,7 @@ import re
 DEGREE_LEAD = re.compile(
     r"^(?:education:\s*)?(?:requires?\s+|must (?:have|hold|possess)\s+)?(?:an?\s+)?"
     r"(?:bachelor(?:['’]s)?|master(?:['’]s)?|associate(?:['’]?s)?|degree|"
-    r"as in nursing|bs in nursing|adn|bsn|doctorate|doctoral degree)\b", re.I,
+    r"as in nursing|bs in nursing|adn|asn|bsn|doctorate|doctoral degree)\b", re.I,
 )
 EXPERIENCE_LEAD = re.compile(
     r"^(?:(?:an?\s+)?(?:equivalent|comparable|relevant|related|substantial|practical|directly related)\b"
@@ -77,7 +77,7 @@ def education_alternatives(text: str, offset: int = 0) -> tuple[Branch, ...]:
     branches = []
     for part, start, kind in routes:
         proof = SUFFIX.sub("", PREFIX.sub("", part)).strip(" .")
-        associate_rn = kind == "education" and bool(ASSOCIATE_RN.fullmatch(proof))
+        associate_rn = kind == "education" and bool(ASSOCIATE_RN.fullmatch(proof.rstrip(" -–—")))
         # Compound routes and credential types we cannot verify stay visible for manual review.
         if (COMPOUND.search(part) or (kind == "experience" and re.search(r"\bcombination\b", part, re.I))
                 or (kind == "education" and (not DEGREE_LEAD.match(part) or EXPERIENCE.search(part)

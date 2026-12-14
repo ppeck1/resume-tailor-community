@@ -17,7 +17,7 @@ from .contracts import (
     Id, Identity, IntakeReview, JobProfile, Kind, Line, Request, Requirement, Role, Source, WorkSample,
     public_work_url, subject_fields,
 )
-from .eligibility import _credential_kind
+from .eligibility import CONDITIONAL, _credential_kind, require_credential_match
 from .intake import analyze, findings
 from .operator_review import ReviewRun, _materialize, _save, prepare_review, verified_status
 from .pipeline import (
@@ -422,6 +422,34 @@ def eligibility_review(draft: Draft, profile: JobProfile, actor: str, confirmed:
     return EligibilityReview(job_profile_sha256=digest(encoded(profile)), dispositions=tuple(decisions))
 
 
+def validate_changed_gate_answers(current: Draft, updated: Draft, profile: JobProfile) -> None:
+    for gate in profile.requirements:
+        answer = updated.gates.get(gate.id)
+        if (gate.kind != "hard_gate" or answer is None or answer == current.gates.get(gate.id)
+                or answer.outcome not in {"met", "not_applicable"}):
+            continue
+        if not answer.rationale:
+            raise ValueError(f"Add a short explanation for: {gate.quote}")
+        if answer.outcome == "not_applicable":
+            if answer.basis != "reviewer_assessment" or not CONDITIONAL.search(gate.quote):
+                raise ValueError("Choose “not applicable” only when the posting states a condition you can review.")
+            continue
+        alternatives = education_alternatives(gate.quote, gate.start)
+        branch = next((item for item in alternatives if item.id == answer.alternative_id), None)
+        if (alternatives or answer.alternative_id) and (branch is None or branch.kind == "manual_compound"):
+            raise ValueError("Choose a supported option from the posting or leave the question open for review.")
+        if branch and branch.kind == "experience" and answer.basis != "approved_evidence":
+            raise ValueError("Choose a career evidence bullet for this experience option.")
+        quote = branch.quote if branch else gate.quote
+        if (branch and branch.kind == "education" or _credential_kind(quote)) and answer.basis != "approved_credential":
+            raise ValueError("Choose a saved education or license record for this requirement.")
+        if answer.basis == "approved_credential":
+            credential = next((item for item in updated.credentials if item.id == answer.reference), None)
+            if credential is None:
+                raise ValueError("Choose a saved education or license record for this requirement.")
+            require_credential_match(gate, branch, credential.kind, credential.text)
+
+
 class Workspace:
     def __init__(self, root: Path, *, practice: bool = False):
         self.root = root.resolve()
@@ -473,7 +501,8 @@ class Workspace:
         if current.posting != updated.posting:
             # Posting-specific decisions only stay attached to the exact same posting.
             updated = updated.model_copy(update={"links": {}, "gates": {}, "classifications": {}, "manual_terms": ()})
-        job_profile(updated)
+        profile, _, _ = job_profile(updated)
+        validate_changed_gate_answers(current, updated, profile)
         _save(self.root / "draft.json", updated)
         return self.state()
 

@@ -136,16 +136,16 @@ def test_alternative_credential_pdf_only_and_verified_download_history(tmp_path)
     draft = Draft.model_validate({**workspace.draft().model_dump(),
         "links": {required["id"]: "reports"}, "gates": {gate["id"]: answer},
     })
-    workspace.save(saved["version"], draft)
-    review = ReviewConfirmation(version=draft.version, reviewed_job=True, reviewed_evidence=True,
-                                reviewed_eligibility=True)
     with pytest.raises(ValueError, match="does not match"):
-        workspace.make_preview(review)
+        workspace.save(saved["version"], draft)
+    assert workspace.state()["version"] == saved["version"]
     draft = Draft.model_validate({**draft.model_dump(),
         "gates": {gate["id"]: {**answer, "alternative_id": associate["id"]}},
     })
-    workspace.save(review.version, draft)
-    both = workspace.make_preview(review.model_copy(update={"version": draft.version}))["review"]
+    workspace.save(saved["version"], draft)
+    review = ReviewConfirmation(version=draft.version, reviewed_job=True, reviewed_evidence=True,
+                                reviewed_eligibility=True)
+    both = workspace.make_preview(review)["review"]
     with pytest.raises(ValueError, match="Word preview"):
         workspace.publish(ReleaseConfirmation(version=draft.version, preview_sha256=both["preview_sha256"],
                                               approved_layout=True))
@@ -205,6 +205,27 @@ def test_eligibility_block_and_posting_edits(tmp_path):
     state = workspace.save(state["version"], edited)
     assert state["draft"]["links"] == state["draft"]["gates"] == {}
     assert state["draft"]["selected"] == ["reports"]
+
+
+def test_credential_status_is_checked_when_the_answer_is_saved(tmp_path):
+    workspace = Workspace(tmp_path)
+    draft = Draft.model_validate({
+        "posting": {"title": "Fictional RN", "employer": "Example Hospital",
+                    "text": "Required qualifications:\n- Current RN license required."},
+        "credentials": [{"id": "rn", "kind": "licensure", "text": "Ohio RN license"}],
+    })
+    saved = workspace.save(workspace.draft().version, draft)
+    gate, = saved["job"]["terms"]
+    answer = {"outcome": "met", "basis": "approved_credential", "reference": "rn",
+              "rationale": "I checked the selected credential against the posting."}
+    proposed = Draft.model_validate({**workspace.draft().model_dump(), "gates": {gate["id"]: answer}})
+    with pytest.raises(ValueError, match="Verify its status and update the saved license record"):
+        workspace.save(saved["version"], proposed)
+    assert workspace.state()["draft"]["gates"] == {}
+    corrected = Draft.model_validate({**proposed.model_dump(),
+        "credentials": [{"id": "rn", "kind": "licensure", "text": "Active Ohio RN license"}],
+    })
+    assert workspace.save(saved["version"], corrected)["draft"]["gates"][gate["id"]] == {**answer, "alternative_id": None}
 
 
 def test_bulk_history_merge_leaves_application_and_selection_intact(tmp_path):

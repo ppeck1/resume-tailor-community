@@ -5,6 +5,7 @@ import pytest
 
 from resume_tailor.cli import build_status
 from resume_tailor.contracts import Candidate, EligibilityDisposition, EligibilityReview, JobProfile, Request, Requirement
+from resume_tailor.eligibility import _matches_credential
 from resume_tailor.intake import analyze
 from resume_tailor.pipeline import approve_job, assess, check_eligibility, create_build, digest, encoded, load, preview, release, revise
 
@@ -113,6 +114,8 @@ def test_credential_kind_subject_status_and_registry_binding():
         ("ca-rn", "Active unrestricted California RN license"),
         ("oh-lpn", "Active unrestricted Ohio LPN license"),
         ("old-rn", "Expired Ohio RN license; previously active and unrestricted"),
+        ("invalid-rn", "Not valid Ohio unrestricted RN license"),
+        ("no-longer-rn", "No longer active Ohio unrestricted RN license"),
         ("unclear-rn", "Ohio multistate RN license"),
     )
     cand = cand.model_copy(update={"credentials": tuple(Credential(id=id_, text=t, **common) for id_, t in candidates)})
@@ -133,13 +136,22 @@ def test_credential_kind_subject_status_and_registry_binding():
         run("approved_evidence", "dashboard")
     with pytest.raises(ValueError, match="typed approved licensure"):
         run("candidate_attestation", "Fictional unverified statement")
-    for credential in ("ca-rn", "oh-lpn", "old-rn", "unclear-rn"):
+    for credential in ("ca-rn", "oh-lpn", "old-rn", "invalid-rn", "no-longer-rn", "unclear-rn"):
         with pytest.raises(ValueError, match="subject or scope"):
             run("approved_credential", credential)
     with pytest.raises(ValueError, match="unavailable registry-approved credential"):
         run("approved_credential", "oh-rn", None)
     with pytest.raises(ValueError, match="explicit posting condition"):
         run("reviewer_assessment", "Fictional disposition", outcome="not_applicable")
+
+
+@pytest.mark.parametrize("exemption", ("does not have to be Arizona", "need not be issued in AZ"))
+def test_explicit_state_exemption_preserves_any_separate_state_requirement(exemption):
+    record = "Active unrestricted Ohio RN license"
+    gate = f"Current RN license ({exemption}) required."
+    assert _matches_credential(gate, gate, record, "licensure")
+    narrower_gate = f"Current RN license in Oregon ({exemption}) required."
+    assert not _matches_credential(narrower_gate, narrower_gate, record, "licensure")
 
 
 def test_generic_gate_binds_evidence_to_the_reviewed_concept():

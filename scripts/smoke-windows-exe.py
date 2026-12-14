@@ -52,11 +52,11 @@ def check_application(address: str) -> None:
     draft["posting"]["text"] += (
         "\n\nRequired qualifications:\n"
         "- Associates RN, RHIA/RHIT, or Bachelor's degree with experience in coding - Required\n"
-        "- Current RN license required.\n"
+        "- Current RN license (does not have to be Arizona) required.\n"
     )
     draft["credentials"] = [
         {"id": "fixture-adn", "kind": "education", "text": "Associate Degree in Nursing, Fictional College"},
-        {"id": "fixture-rn", "kind": "licensure", "text": "Current unrestricted registered nurse license"},
+        {"id": "fixture-rn", "kind": "licensure", "text": "Current unrestricted Ohio registered nurse license"},
     ]
     previous = post("/api/draft", {"version": main["version"], "draft": draft})
     required = next(term["id"] for term in previous["job"]["terms"] if term["kind"] == "required")
@@ -76,6 +76,15 @@ def check_application(address: str) -> None:
                       licensure: {"outcome": "met", "basis": "approved_credential", "reference": "fixture-rn",
                                   "rationale": "I checked the selected credential against the posting."}}
     draft["style"] = {"font": "Arial", "heading_color": "#6A2156", "body_color": "#203246"}
+    missing_status = deepcopy(draft)
+    missing_status["credentials"][1]["text"] = "Ohio registered nurse license"
+    try:
+        post("/api/draft", {"version": previous["version"], "draft": missing_status})
+    except HTTPError as error:
+        assert error.code == 400 and "Verify its status" in json.load(error)["error"]
+    else:
+        raise AssertionError("A license without current status must fail when saving the answer.")
+    assert get("/api/state")["version"] == previous["version"]
     state = post("/api/draft", {"version": previous["version"], "draft": draft})
     assert state["job"]["alignment"]["score"] == 67
     version = state["version"]

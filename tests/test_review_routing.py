@@ -207,6 +207,8 @@ def test_mixed_credential_options_keep_the_associate_rn_span_and_compound_routes
     assert routes[0].requires_rn_license
     assert all(quote[route.start - 7:route.end - 7] == route.quote for route in routes)
     assert education_alternatives("Associate’s RN with CCS, or Bachelor's degree.")[0].kind == "manual_compound"
+    final = education_alternatives("Bachelor's degree or Associates RN - Required")[-1]
+    assert final.quote == "Associates RN - Required" and final.requires_rn_license and final.kind == "education"
 
 
 def test_associate_rn_requires_nursing_degree_and_separately_reviewed_rn_license():
@@ -226,6 +228,8 @@ def test_associate_rn_requires_nursing_degree_and_separately_reviewed_rn_license
         for key, kind, text in (
             ("adn", "education", "Associate Degree in Nursing, Fictional College"),
             ("adn-initials", "education", "ADN"),
+            ("asn", "education", "ASN"),
+            ("applied-nursing", "education", "A.A.S. in Nursing"),
             ("chemistry", "education", "Associate Degree in Chemistry, Fictional College"),
             ("rn", "licensure", "Current unrestricted registered nurse license"),
             ("rn-without-status", "licensure", "Registered nurse license"),
@@ -248,7 +252,8 @@ def test_associate_rn_requires_nursing_degree_and_separately_reviewed_rn_license
         return check_eligibility(profile, candidate, assess(profile, candidate), review, stamp)
 
     assert check(degree, license_review, timing) == ()
-    assert check(license_review, degree.model_copy(update={"basis_reference": "adn-initials"}), timing) == ()
+    for equivalent in ("adn-initials", "asn", "applied-nursing"):
+        assert check(license_review, degree.model_copy(update={"basis_reference": equivalent}), timing) == ()
     assert check(degree, license_review) == (certification.id,)
     with pytest.raises(ValueError, match="separate RN license answer"):
         check(degree, timing)

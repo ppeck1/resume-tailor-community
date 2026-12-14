@@ -5,6 +5,7 @@
 - Review “Associates RN” as an associate nursing degree option. Save the RN license answer separately using a matching license record.
 - Save education and license answers by selecting the record and confirming the answer. An extra note is optional.
 - Review certification conditions that the posting says apply after a stated number of months or years.
+- Catch mismatched credentials when saving an answer. Respect an explicit state exemption and reject records that say a license is no longer active or valid.
 
 ## 0.6.0
 
