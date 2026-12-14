@@ -1,0 +1,51 @@
+{
+  "candidate_id": "candidate-fictional",
+  "evidence": {
+    "dashboard": {
+      "actor": "Fictional fixture reviewer",
+      "reviewed_at": "2026-12-10T15:00:00Z",
+      "status": "approved",
+      "version": "sha256:9edcfadfe70d39fe4a5b8f05156384206543e9a7ce2fab510bcf40613234ee14"
+    },
+    "incident": {
+      "actor": "Fictional fixture reviewer",
+      "reviewed_at": "2026-12-10T15:00:00Z",
+      "status": "approved",
+      "version": "sha256:4541a94111425f55fb5a269f64e467403b102ed1118a011c062ed9c0bf429e38"
+    },
+    "restricted": {
+      "actor": "Fictional fixture reviewer",
+      "reviewed_at": "2026-12-10T15:00:00Z",
+      "status": "review",
+      "version": "sha256:a8143d913546dc9f66008ac5045071d406be3eafa14e4d78172a72118a7195b3"
+    },
+    "training": {
+      "actor": "Fictional fixture reviewer",
+      "reviewed_at": "2026-12-10T15:00:00Z",
+      "status": "approved",
+      "version": "sha256:db2acf4ba958e2a85f04d0848e8b9c6deabb664fe3795d727ea9bec64a860c89"
+    }
+  },
+  "identity": {
+    "actor": "Fictional fixture reviewer",
+    "reviewed_at": "2026-12-10T15:00:00Z",
+    "status": "approved",
+    "version": "sha256:b077eb14fbb1503451ed822054a8c559d2598dde64d37a668e0187ff8c2cab1c"
+  },
+  "revision": 1,
+  "roles": {
+    "role-ops": {
+      "actor": "Fictional fixture reviewer",
+      "reviewed_at": "2026-12-10T15:00:00Z",
+      "status": "approved",
+      "version": "sha256:e5e1708cacc9cf455c120e3eeab5a13897ef2246bbdf5021ba309684109b8772"
+    }
+  },
+  "schema_version": "1.0",
+  "sources": {
+    "sample-attestation": {
+      "kind": "candidate_attestation",
+      "path": "attestation.txt"
+    }
+  }
+}

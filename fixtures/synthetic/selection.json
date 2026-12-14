@@ -1,0 +1,11 @@
+{
+  "evidence_ids": [
+    "dashboard",
+    "incident",
+    "training"
+  ],
+  "credential_ids": [],
+  "sources": {
+    "sample-attestation": "attestation.txt"
+  }
+}

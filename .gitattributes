@@ -1,0 +1,3 @@
+* text=auto eol=lf
+# The synthetic source is verified against its exact original bytes.
+fixtures/synthetic/attestation.txt -text whitespace=cr-at-eol

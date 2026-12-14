@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "raw_sha256": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "title": "Raw Sha256",
+      "type": "string"
+    },
+    "source_type": {
+      "const": "pasted_text",
+      "default": "pasted_text",
+      "title": "Source Type",
+      "type": "string"
+    },
+    "text": {
+      "maxLength": 250000,
+      "minLength": 100,
+      "title": "Text",
+      "type": "string"
+    },
+    "text_sha256": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "title": "Text Sha256",
+      "type": "string"
+    }
+  },
+  "required": [
+    "raw_sha256",
+    "text",
+    "text_sha256"
+  ],
+  "title": "Snapshot",
+  "type": "object"
+}

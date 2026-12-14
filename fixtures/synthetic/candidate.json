@@ -1,0 +1,59 @@
+{
+  "schema_version": "0.1",
+  "id": "candidate-fictional",
+  "sources": [{
+    "id": "sample-attestation",
+    "sha256": "sha256:aff22c314514fa1a2cddaeb52335eb1bd834e7d9cfd714a4fe53c71e70d14da3"
+  }],
+  "roles": [{
+    "id": "role-ops",
+    "organization": "Fictional Operations Center",
+    "official_title": "Operations Analyst",
+    "start_date": "2022-01-03",
+    "end_date": "2025-06-30",
+    "source_id": "sample-attestation",
+    "locator": "line 1"
+  }],
+  "evidence": [
+    {
+      "id": "dashboard",
+      "role_id": "role-ops",
+      "claim": "Built audit dashboards for four internal teams.",
+      "direct_support": ["Built audit dashboards"],
+      "source_id": "sample-attestation",
+      "locator": "line 2",
+      "status": "approved",
+      "allowed_uses": ["resume"]
+    },
+    {
+      "id": "incident",
+      "role_id": "role-ops",
+      "claim": "Documented and improved the incident review workflow.",
+      "direct_support": ["Improve incident review workflows"],
+      "source_id": "sample-attestation",
+      "locator": "line 3",
+      "status": "approved",
+      "allowed_uses": ["resume"]
+    },
+    {
+      "id": "training",
+      "role_id": "role-ops",
+      "claim": "Facilitated onboarding training for six analysts.",
+      "direct_support": ["Facilitated team training"],
+      "source_id": "sample-attestation",
+      "locator": "line 4",
+      "status": "approved",
+      "allowed_uses": ["resume"]
+    },
+    {
+      "id": "restricted",
+      "role_id": "role-ops",
+      "claim": "Reviewed an example Epic administration plan.",
+      "direct_support": ["Administered Epic"],
+      "source_id": "sample-attestation",
+      "locator": "line 5",
+      "status": "review",
+      "allowed_uses": ["reference"]
+    }
+  ]
+}

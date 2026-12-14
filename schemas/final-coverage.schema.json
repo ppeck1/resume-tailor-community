@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "preferred_omissions": {
+      "items": {
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$",
+        "type": "string"
+      },
+      "title": "Preferred Omissions",
+      "type": "array"
+    },
+    "presented_requirements": {
+      "items": {
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$",
+        "type": "string"
+      },
+      "title": "Presented Requirements",
+      "type": "array"
+    },
+    "required_gaps": {
+      "items": {
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$",
+        "type": "string"
+      },
+      "title": "Required Gaps",
+      "type": "array"
+    },
+    "required_omissions": {
+      "items": {
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$",
+        "type": "string"
+      },
+      "title": "Required Omissions",
+      "type": "array"
+    }
+  },
+  "required": [
+    "required_gaps",
+    "required_omissions",
+    "preferred_omissions",
+    "presented_requirements"
+  ],
+  "title": "FinalCoverage",
+  "type": "object"
+}

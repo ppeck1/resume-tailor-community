@@ -1,0 +1,106 @@
+{
+  "$defs": {
+    "EligibilityDisposition": {
+      "additionalProperties": false,
+      "properties": {
+        "alternative_id": {
+          "anyOf": [
+            {
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Alternative Id"
+        },
+        "basis": {
+          "enum": [
+            "approved_evidence",
+            "approved_credential",
+            "candidate_attestation",
+            "reviewer_assessment"
+          ],
+          "title": "Basis",
+          "type": "string"
+        },
+        "basis_reference": {
+          "maxLength": 400,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+          "title": "Basis Reference",
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "met",
+            "unmet",
+            "unknown",
+            "not_applicable"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        },
+        "rationale": {
+          "maxLength": 400,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+          "title": "Rationale",
+          "type": "string"
+        },
+        "requirement_id": {
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$",
+          "title": "Requirement Id",
+          "type": "string"
+        },
+        "reviewed_at": {
+          "format": "date-time",
+          "title": "Reviewed At",
+          "type": "string"
+        },
+        "reviewed_by": {
+          "maxLength": 400,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+          "title": "Reviewed By",
+          "type": "string"
+        }
+      },
+      "required": [
+        "requirement_id",
+        "outcome",
+        "reviewed_by",
+        "reviewed_at",
+        "rationale",
+        "basis",
+        "basis_reference"
+      ],
+      "title": "EligibilityDisposition",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "dispositions": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/EligibilityDisposition"
+      },
+      "title": "Dispositions",
+      "type": "array"
+    },
+    "job_profile_sha256": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "title": "Job Profile Sha256",
+      "type": "string"
+    }
+  },
+  "required": [
+    "job_profile_sha256"
+  ],
+  "title": "EligibilityReview",
+  "type": "object"
+}

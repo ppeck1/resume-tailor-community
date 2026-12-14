@@ -1,0 +1,80 @@
+{
+  "$defs": {
+    "Match": {
+      "additionalProperties": false,
+      "properties": {
+        "evidence_ids": {
+          "items": {
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$",
+            "type": "string"
+          },
+          "title": "Evidence Ids",
+          "type": "array"
+        },
+        "explanation": {
+          "maxLength": 400,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+          "title": "Explanation",
+          "type": "string"
+        },
+        "requirement_id": {
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$",
+          "title": "Requirement Id",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "direct",
+            "unsupported",
+            "manual_review_required"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "requirement_id",
+        "status",
+        "evidence_ids",
+        "explanation"
+      ],
+      "title": "Match",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "hard_gates_to_review": {
+      "items": {
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$",
+        "type": "string"
+      },
+      "title": "Hard Gates To Review",
+      "type": "array"
+    },
+    "required_gaps": {
+      "items": {
+        "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$",
+        "type": "string"
+      },
+      "title": "Required Gaps",
+      "type": "array"
+    },
+    "rows": {
+      "items": {
+        "$ref": "#/$defs/Match"
+      },
+      "title": "Rows",
+      "type": "array"
+    }
+  },
+  "required": [
+    "rows",
+    "required_gaps",
+    "hard_gates_to_review"
+  ],
+  "title": "Coverage",
+  "type": "object"
+}

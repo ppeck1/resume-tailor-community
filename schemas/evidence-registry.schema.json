@@ -1,0 +1,138 @@
+{
+  "$defs": {
+    "FactApproval": {
+      "additionalProperties": false,
+      "properties": {
+        "actor": {
+          "maxLength": 400,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+          "title": "Actor",
+          "type": "string"
+        },
+        "reviewed_at": {
+          "format": "date-time",
+          "title": "Reviewed At",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "approved",
+            "review",
+            "revoked"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "version": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version",
+        "status",
+        "actor",
+        "reviewed_at"
+      ],
+      "title": "FactApproval",
+      "type": "object"
+    },
+    "SourceBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "retained_text",
+            "candidate_attestation"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "path": {
+          "maxLength": 400,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "kind"
+      ],
+      "title": "SourceBinding",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "candidate_id": {
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$",
+      "title": "Candidate Id",
+      "type": "string"
+    },
+    "credentials": {
+      "patternProperties": {
+        "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$": {
+          "$ref": "#/$defs/FactApproval"
+        }
+      },
+      "title": "Credentials",
+      "type": "object"
+    },
+    "evidence": {
+      "patternProperties": {
+        "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$": {
+          "$ref": "#/$defs/FactApproval"
+        }
+      },
+      "title": "Evidence",
+      "type": "object"
+    },
+    "identity": {
+      "$ref": "#/$defs/FactApproval"
+    },
+    "revision": {
+      "minimum": 1,
+      "title": "Revision",
+      "type": "integer"
+    },
+    "roles": {
+      "patternProperties": {
+        "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$": {
+          "$ref": "#/$defs/FactApproval"
+        }
+      },
+      "title": "Roles",
+      "type": "object"
+    },
+    "schema_version": {
+      "const": "1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "sources": {
+      "patternProperties": {
+        "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$": {
+          "$ref": "#/$defs/SourceBinding"
+        }
+      },
+      "title": "Sources",
+      "type": "object"
+    }
+  },
+  "required": [
+    "schema_version",
+    "candidate_id",
+    "revision",
+    "identity",
+    "sources",
+    "roles",
+    "evidence"
+  ],
+  "title": "EvidenceRegistry",
+  "type": "object"
+}

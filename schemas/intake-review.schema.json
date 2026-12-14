@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "exclusions": {
+      "maxProperties": 120,
+      "patternProperties": {
+        "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$": {
+          "maxLength": 400,
+          "minLength": 1,
+          "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+          "type": "string"
+        }
+      },
+      "title": "Exclusions",
+      "type": "object"
+    },
+    "job_profile_sha256": {
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "title": "Job Profile Sha256",
+      "type": "string"
+    }
+  },
+  "required": [
+    "job_profile_sha256"
+  ],
+  "title": "IntakeReview",
+  "type": "object"
+}

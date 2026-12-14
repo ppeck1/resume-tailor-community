@@ -1,0 +1,14 @@
+{
+  "dispositions": [
+    {
+      "basis": "candidate_attestation",
+      "basis_reference": "Synthetic eligibility attestation from the fictional candidate.",
+      "outcome": "met",
+      "rationale": "Fictional candidate confirms eligibility for the example role.",
+      "requirement_id": "req-5",
+      "reviewed_at": "2026-12-10T15:00:00Z",
+      "reviewed_by": "Fictional candidate reviewer"
+    }
+  ],
+  "job_profile_sha256": "sha256:fd445b0f744a622925d75364da0079f82df3d9af9f76191030cace3b963d513d"
+}
