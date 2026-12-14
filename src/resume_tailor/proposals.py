@@ -43,6 +43,11 @@ def proposal_version(draft: Draft, proposal: Proposal) -> str:
     return digest(encoded({"draft": draft.version, "proposal": proposal.model_dump(mode="json")}))
 
 
+def has_unique_quote(posting: str, quote: str) -> bool:
+    start = posting.find(quote)
+    return start >= 0 and posting.find(quote, start + 1) == -1
+
+
 def apply_row(draft: Draft, item: Suggestion) -> Draft:
     if isinstance(item, BulletProposal):
         subjects = [role for role in (*draft.roles, *draft.projects)
@@ -55,9 +60,7 @@ def apply_row(draft: Draft, item: Suggestion) -> Draft:
         fact = CareerFact(id=uuid4().hex, role_id=subject_id, **item.bullet.model_dump())
         return draft.model_copy(update={"facts": (*draft.facts, fact)})
 
-    posting = draft.posting.normalized()
-    start = posting.find(item.quote)
-    if start < 0 or posting.find(item.quote, start + 1) >= 0:
+    if not has_unique_quote(draft.posting.normalized(), item.quote):
         raise ValueError("Use an exact quote that appears once in the current job posting.")
     profile, _, _ = job_profile(draft)
     existing = [term for term in profile.requirements if term.quote == item.quote]
@@ -88,26 +91,31 @@ def apply_row(draft: Draft, item: Suggestion) -> Draft:
 
 def describe_proposal(draft: Draft, proposal: Proposal) -> dict:
     rows = []
+    posting = draft.posting.normalized()
     for item in proposal.suggestions:
         if isinstance(item, BulletProposal):
             target = " · ".join(filter(None, (item.subject_title, item.organization)))
             title, details = f"Add a bullet to {target}", item.bullet.claim()
             source_label, source_quote = item.source_label, item.source_quote
-        elif isinstance(item, TermProposal):
-            titles = {"required": "Required", "preferred": "Nice to have", "responsibility": "Job duty",
-                      "hard_gate": "Must meet to apply"}
-            title, details = f"Add to the keyword bank as “{titles[item.kind]}”", item.quote
-            source_label, source_quote = "Current job posting", item.quote
+            quote_origin = "assistant"
         else:
-            title, details = "Link and include this saved bullet", item.saved_bullet
+            if isinstance(item, TermProposal):
+                titles = {"required": "Required", "preferred": "Nice to have", "responsibility": "Job duty",
+                          "hard_gate": "Must meet to apply"}
+                title, details = f"Add to the keyword bank as “{titles[item.kind]}”", item.quote
+            else:
+                title, details = "Link and include this saved bullet", item.saved_bullet
             source_label, source_quote = "Current job posting", item.quote
+            quote_origin = "posting" if has_unique_quote(posting, item.quote) else "unconfirmed_posting"
         error = ""
         try:
             Draft.model_validate(apply_row(draft, item).model_dump())
         except ValueError as exc:
             error = str(exc).splitlines()[0]
         rows.append({"title": title, "details": details, "source_label": source_label,
-                     "source_quote": source_quote, "error": error})
+                     "source_quote": source_quote, "quote_origin": quote_origin,
+                     "adds_gate": isinstance(item, TermProposal) and item.kind == "hard_gate" and not error,
+                     "error": error})
     return {"version": proposal_version(draft, proposal), "rows": rows}
 
 

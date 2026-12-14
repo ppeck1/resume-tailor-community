@@ -9,12 +9,14 @@ const identityForm = byId("identity-form");
 const credentialForm = byId("credential-form");
 const historyImportForm = byId("history-import-form");
 const proposalForm = byId("proposal-form");
+const styleForm = byId("style-form");
 const workspacePath = new URLSearchParams(location.search).get("practice") === "1" ? "/practice" : "";
 const categories = {
   required: "Required", preferred: "Nice to have", responsibility: "Job duty", hard_gate: "Must meet to apply",
 };
 const sectionNames = { licensure: "Licenses", education: "Education", experience: "Experience", projects: "Projects" };
 const defaultSections = ["licensure", "education", "experience"];
+const defaultStyle = { font: "Arial", heading_color: "#245760", body_color: "#26343e" };
 const samplePosting = [
   "Northfield Co-op is looking for an Operations Coordinator to support our inventory team.",
   "",
@@ -39,6 +41,7 @@ let termForNewFact;
 let draggedSection;
 let busy = false;
 let reviewedProposal;
+let scoreChange;
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -117,7 +120,9 @@ async function perform(operation, confirmation, pending) {
   busy = true;
   showFeedback(pending);
   try {
-    state = await operation();
+    const updated = await operation();
+    compareAlignment(state, updated);
+    state = updated;
     renderPage();
     if (confirmation) showFeedback(confirmation);
     return true;
@@ -126,6 +131,20 @@ async function perform(operation, confirmation, pending) {
     return false;
   } finally {
     busy = false;
+  }
+}
+
+function compareAlignment(before, after) {
+  const previous = before?.job.alignment;
+  const current = after.job.alignment;
+  const scope = result => result.rows.map(row => row.id + ":" + row.kind).sort().join("|");
+  if (previous?.score == null || current?.score == null ||
+      before.draft.application_id !== after.draft.application_id ||
+      JSON.stringify(before.draft.posting) !== JSON.stringify(after.draft.posting) ||
+      scope(previous) !== scope(current)) {
+    scoreChange = undefined;
+  } else if (previous.score !== current.score) {
+    scoreChange = current.score - previous.score;
   }
 }
 
@@ -187,6 +206,7 @@ function renderJob() {
   byId("job-subtitle").textContent = draft.posting.employer || "Start with the full job posting.";
   byId("posting-summary").textContent = hasPosting ? "Edit posting text" : "Paste or drop a job posting";
   byId("open-review").hidden = !hasPosting;
+  byId("open-alignment").hidden = !hasPosting || !job.alignment;
   byId("open-practice").hidden = state.practice !== false;
   byId("new-application-box").hidden = state.practice === undefined || (!hasPosting && !state.practice);
   byId("new-application-title").textContent = state.practice ? "Restart the practice application" : "Start a new application";
@@ -367,7 +387,7 @@ function renderHistory() {
 }
 
 function chooseFact(id, included) {
-  save(draft => {
+  return save(draft => {
     if (included && !draft.selected.includes(id)) draft.selected.push(id);
     if (!included) draft.selected = draft.selected.filter(value => value !== id);
   });
@@ -452,6 +472,7 @@ function pruneFacts(draft, ids) {
 function gateForm(term) {
   const answer = state.draft.gates[term.id] || {};
   const details = node("details", undefined, "gate");
+  details.id = "must-meet-" + term.id;
   details.open = !answer.outcome;
   details.append(node("summary", term.quote + (answer.outcome ? " · " + { met:"Answered", unmet:"Unmet", unknown:"Unknown", not_applicable:"Condition reviewed" }[answer.outcome] : "")));
   const form = node("form", undefined, "manual-term");
@@ -602,6 +623,10 @@ function renderLayout(draft) {
 }
 
 function renderWorkingResume(left, draft) {
+  left.classList.add("working-layout");
+  left.style.setProperty("--resume-font", draft.style?.font || defaultStyle.font);
+  left.style.setProperty("--resume-heading", draft.style?.heading_color || "#172831");
+  left.style.setProperty("--resume-body", draft.style?.body_color || "#26343E");
   left.append(node("p", "Working draft", "caption"), node("h2", draft.name || "Your name", "sheet-heading"));
   const contacts = [...new Set([...draft.contacts, draft.portfolio].filter(Boolean))];
   if (contacts.length) left.append(node("p", contacts.join(" / "), "muted"));
@@ -637,38 +662,263 @@ function renderWorkingResume(left, draft) {
   }
 }
 
-function renderPageFit(right, draft, review) {
-  right.append(node("h2", "Your résumé is too long"),
-    node("p", "The PDF needs " + review.pdf_pages + " pages. Your limit is " + review.page_limit + ". Your choices are still saved."));
-  if (review.pdf_pages === 2 && review.page_limit === 1) {
+function openJobTerm(id, suggestion) {
+  byId("keyword-filter").value = "";
+  activeTerm = id;
+  navigate("job");
+  const detail = byId("keyword-detail");
+  const select = suggestion && detail.querySelector('select[aria-label="Your résumé bullet"]');
+  if (select) {
+    select.value = suggestion;
+    select.dispatchEvent(new Event("change"));
+    select.focus();
+  } else {
+    detail.querySelector("h2")?.focus();
+  }
+}
+
+function alignmentSuggestion(row, draft) {
+  const item = node("div", undefined, "alignment-item");
+  item.append(node("p", categories[row.kind], "caption"), node("p", row.quote));
+  if (row.linked) {
+    const text = state.fact_text[row.linked];
+    item.append(node("p", "Linked bullet: " + text, "muted"));
+    if (draft.selected.some(id => state.fact_text[id] === text)) {
+      item.append(node("p", "The same wording is already included for another entry. Check which bullet you want to use.", "hint"),
+        button("Review bullet choices", "secondary", () => openJobTerm(row.id)));
+    } else {
+      item.append(button("Include linked bullet", "secondary", async () => {
+        if (await chooseFact(row.linked, true)) byId("alignment-summary").focus();
+      }));
+    }
+  } else if (row.cues.length) {
+    for (const cue of row.cues) {
+      const hint = node("div", undefined, "callout");
+      hint.append(node("p", "Saved bullet also mentions " + cue.tool + ". Check whether it supports the full requirement.", "hint"),
+        node("p", state.fact_text[cue.id]),
+        button("Review this match", "quiet", () => openJobTerm(row.id, cue.id)));
+      item.append(hint);
+    }
+  } else {
+    item.append(node("p", "Link a saved bullet or add experience you can confirm.", "hint"),
+      button("Find a supporting bullet", "secondary", () => openJobTerm(row.id)));
+  }
+  return item;
+}
+
+function renderAlignmentGates(content, gates) {
+  if (!gates.length) return;
+  const pending = gates.filter(gate => !["met", "not_applicable"].includes(gate.outcome));
+  const section = node("div", undefined, "alignment-gates");
+  section.append(node("h3", "Must-meet questions"),
+    node("p", (gates.length - pending.length) + " of " + gates.length + " answered as met or inapplicable. These answers are separate from the score.", "hint"));
+  if (pending.length) {
+    const list = node("ul", undefined, "review-list");
+    list.append(...pending.map(gate => node("li", gate.quote + (gate.outcome === "unmet" ? " — Unmet" : " — Needs an answer"))));
+    section.append(list);
+    section.append(button("Go to must-meet questions", "secondary", () => {
+      const controls = byId("review-controls");
+      const target = byId("must-meet-" + pending[0].id)?.querySelector("summary") || controls;
+      if (target === controls) controls.tabIndex = -1;
+      target.focus();
+      target.scrollIntoView({block: "nearest"});
+    }));
+  }
+  content.append(section);
+}
+
+function renderAlignment(draft, job) {
+  const box = byId("alignment-box");
+  const content = byId("alignment-content");
+  const alignment = job.alignment;
+  box.hidden = !draft.posting.text || !alignment;
+  content.replaceChildren();
+  if (box.hidden) return;
+  const { score, totals, rows, gates } = alignment;
+  const improvements = rows.filter(row => !row.included)
+    .sort((a, b) => Number(b.kind === "required") - Number(a.kind === "required") ||
+      Number(Boolean(b.linked)) - Number(Boolean(a.linked)));
+  const next = improvements.length ? alignmentSuggestion(improvements[0], draft) : null;
+  byId("alignment-summary").textContent = score === null ? "Job alignment" : "Job alignment · " + score + "%";
+  if (score !== null) {
+    const meter = node("meter");
+    meter.min = 0;
+    meter.max = 100;
+    meter.value = score;
+    meter.setAttribute("aria-label", "Job alignment based on linked résumé bullets");
+    const progress = node("div", undefined, "alignment-progress");
+    progress.append(meter, node("p", score + "%", "alignment-number"));
+    if (scoreChange !== undefined) {
+      progress.append(node("p", (scoreChange > 0 ? "+" : "−") + Math.abs(scoreChange) + " points from your last score change", "hint"));
+    }
+    content.append(progress);
+    const required = totals.required;
+    if (required.total) {
+      const noun = required.total === 1 ? "required item" : "required items";
+      const verb = required.included === 1 ? "has" : "have";
+      content.append(node("p", `${required.included} of ${required.total} ${noun} ${verb} a linked bullet in this résumé.`));
+    }
+    const counts = node("ul", undefined, "alignment-counts");
+    for (const [kind, count] of Object.entries(totals)) {
+      if (kind !== "required" && count.total) {
+        counts.append(node("li", categories[kind] + " · " + count.included + " of " + count.total + " included"));
+      }
+    }
+    if (counts.children.length) content.append(counts);
+    content.append(node("p",
+      "To raise the score, link a bullet to the job posting and include it in this résumé. Suggested matches count after you link them. Required items count twice.", "hint"));
+    if (next) {
+      const action = node("div", undefined, "actions");
+      action.append(button(improvements[0].kind === "required" ? "Review the next required gap" : "Review the next suggestion",
+        "secondary", () => {
+          next.tabIndex = -1;
+          next.focus();
+        }));
+      content.append(action);
+    }
+  } else {
+    content.append(node("p", "There are no scored requirements or duties yet. Review the posting in the keyword bank."));
+  }
+  if (job.unresolved.length) {
+    const review = node("div", undefined, "actions wrap");
+    const label = job.unresolved.length === 1 ? "One posting passage still needs your review."
+      : job.unresolved.length + " posting passages still need your review.";
+    review.append(node("p", label),
+      button("Review posting passages", "secondary", () => openJobTerm(job.unresolved[0].id)));
+    content.append(review);
+  }
+  renderAlignmentGates(content, gates);
+  if (!next) return;
+  content.append(node("h3", "Ways to improve alignment"), next,
+    ...improvements.slice(1, 3).map(row => alignmentSuggestion(row, draft)));
+  if (improvements.length > 3) {
+    const rest = node("details");
+    rest.append(node("summary", "Show " + (improvements.length - 3) + " more items"),
+      ...improvements.slice(3).map(row => alignmentSuggestion(row, draft)));
+    content.append(rest);
+  }
+}
+
+function renderStyle(draft) {
+  styleForm.hidden = !draft.style || !state.font_choices;
+  if (styleForm.hidden) return;
+  const style = draft.style;
+  const choices = [...new Set([...state.font_choices, style.font])];
+  styleForm.elements.font.replaceChildren(...newSelect(choices.map(font => [font, font]), style.font).children);
+  styleForm.elements.font.value = style.font;
+  for (const key of ["heading_color", "body_color"]) {
+    styleForm.elements[key].value = style[key] || defaultStyle[key];
+  }
+}
+
+function renderPageFit(right, draft, job, review) {
+  const word = review.state === "word_too_long";
+  const pages = word ? review.word_pages : review.pdf_pages;
+  const observed = word && pages === 3 ? "3 or more" : pages;
+  right.append(node("h2", word ? "The Word preview is too long" : "Your résumé is too long"),
+    node("p", (word ? "Word showed " : "The PDF needs ") + observed + " pages. Your limit is " + review.page_limit +
+      ". Your choices are still saved."));
+  if (pages === 2 && review.page_limit === 1) {
     right.append(button("Use two pages", "secondary", () => save(next => {
       next.page_limit = 2;
     }, "Two-page limit saved. Make a new preview to check it.")));
   }
+  if (word) {
+    const actions = node("div", undefined, "actions wrap");
+    actions.append(link("Open Word preview", filePath("preview", review.id, "docx")),
+      button("Return to the Word page check", "quiet", () => updateWordFit(review, null)));
+    right.append(actions);
+  }
   const form = node("form");
-  form.append(node("p", "Uncheck anything you can leave out of this résumé. It will stay in Career history."));
-  const toggles = (ids, text) => ids.map(id => {
-    const [wrapper, input] = toggleGroup(text(id), true);
-    form.append(wrapper);
-    return [id, input];
-  });
-  const bullets = toggles(draft.selected, id => state.fact_text[id]);
-  const credentials = toggles(draft.selected_credentials, id => draft.credentials.find(item => item.id === id).text);
+  form.append(node("p", "Keep the details that best support this job. Anything you uncheck stays in Career history."));
+  const linked = new Set();
+  const required = new Set();
+  const gateBullets = new Set();
+  const gateCredentials = new Set();
+  for (const term of job.terms) {
+    const bullet = draft.links[term.id];
+    if (bullet) {
+      linked.add(bullet);
+      if (term.kind === "required") required.add(bullet);
+    }
+    const answer = draft.gates[term.id];
+    if (term.kind === "hard_gate" && answer?.outcome === "met") {
+      if (answer.basis === "approved_evidence") gateBullets.add(answer.reference);
+      if (answer.basis === "approved_credential") gateCredentials.add(answer.reference);
+    }
+  }
+  const suggestions = draft.selected.filter(id => !linked.has(id) && !gateBullets.has(id))
+    .sort((a, b) => state.fact_text[b].length - state.fact_text[a].length);
+  const first = new Set(suggestions);
+  const bullets = new Map();
+  const credentials = new Map();
+  function addGroup(heading, items) {
+    if (!items.length) return;
+    const group = node("fieldset", undefined, "trim-group");
+    const list = node("div", undefined, "trim-items");
+    group.append(node("legend", heading), list);
+    for (const [id, text, boxes] of items) {
+      const [wrapper, input] = toggleGroup(text, true);
+      const row = node("div");
+      row.append(wrapper);
+      const notes = [];
+      const isBullet = boxes === bullets;
+      if (isBullet && required.has(id)) notes.push("Linked to a required qualification");
+      else if (isBullet && linked.has(id) && !gateBullets.has(id)) notes.push("Linked to the posting");
+      if ((isBullet ? gateBullets : gateCredentials).has(id)) notes.push("Supports a must-meet answer");
+      if (notes.length) {
+        const note = node("p", notes.join(" · "), "hint trim-note");
+        note.id = "trim-note-" + (isBullet ? "bullet-" : "credential-") + id;
+        input.setAttribute("aria-describedby", note.id);
+        row.append(note);
+      }
+      boxes.set(id, input);
+      list.append(row);
+    }
+    form.append(group);
+  }
+  addGroup("Consider leaving these out", suggestions.map(id => [id, state.fact_text[id], bullets]));
+  addGroup("Other selected items", [
+    ...draft.selected.filter(id => !first.has(id)).map(id => [id, state.fact_text[id], bullets]),
+    ...draft.selected_credentials.map(id => [id, draft.credentials.find(item => item.id === id).text, credentials]),
+  ]);
   const submit = node("button", "Save shorter selection", "primary");
   submit.type = "submit";
   form.append(submit);
   form.addEventListener("submit", event => {
     event.preventDefault();
-    if ([...bullets, ...credentials].every(([,input]) => input.checked)) {
+    if ([...bullets.values(), ...credentials.values()].every(input => input.checked)) {
       showFeedback("Uncheck at least one item to shorten the résumé.", true);
       return;
     }
     save(next => {
-      next.selected = bullets.filter(([,input]) => input.checked).map(([id]) => id);
-      next.selected_credentials = credentials.filter(([,input]) => input.checked).map(([id]) => id);
+      next.selected = next.selected.filter(id => bullets.get(id).checked);
+      next.selected_credentials = next.selected_credentials.filter(id => credentials.get(id).checked);
     }, "Shorter selection saved. Make a new preview to check the page count.");
   });
   right.append(form);
+}
+
+function updateWordFit(review, pages) {
+  return perform(() => request("/api/word-fit", {
+    version: state.version, preview_sha256: review.preview_sha256, pages,
+  }), pages ? "Choose what to leave out, then make a fresh preview." : "Check the total page count in Word again.");
+}
+
+function renderDownloads(left, right, review) {
+  const practice = state.practice;
+  left.append(node("h2", practice ? "Practice downloads ready" : "PDF ready to upload"),
+    node("p", practice ? "These files contain fictional details." : "Use this PDF for your application."));
+  if (review.pdf_name) left.append(node("p", review.pdf_name, "download-filename"));
+  const downloads = node("div", undefined, "actions");
+  downloads.append(link("Download PDF", filePath("release", review.id, "pdf"), "primary"));
+  left.append(downloads);
+  right.append(node("h2", "Other file formats"),
+    node("p", "Use Word if the employer asks for a Word file.", "muted"));
+  const alternatives = node("div", undefined, "actions");
+  alternatives.append(link("Download Word", filePath("release", review.id, "docx")),
+    link("Download text", filePath("release", review.id, "txt"), "quiet"));
+  right.append(alternatives);
 }
 
 function renderReview() {
@@ -676,21 +926,19 @@ function renderReview() {
   byId("review-subtitle").textContent = [draft.posting.title, draft.posting.employer].filter(Boolean).join(" · ");
   byId("page-limit").value = String(draft.page_limit);
   renderLayout(draft);
+  renderStyle(draft);
+  renderAlignment(draft, job);
   const left = byId("resume-view"), right = byId("review-controls");
+  left.classList.remove("working-layout");
   left.replaceChildren();
   right.replaceChildren();
   if (review?.state === "released") {
-    left.append(node("h2", "Verified export"), node("p", "These files match the approved preview.", "muted"));
-    const downloads = node("div", undefined, "actions");
-    downloads.append(link("Download PDF", filePath("release", review.id, "pdf"), "primary"),
-                     link("Download Word", filePath("release", review.id, "docx")),
-                     link("Download text", filePath("release", review.id, "txt")));
-    left.append(downloads);
-    right.append(node("h2", "Review complete"), node("p", "A change to the posting or career evidence requires a new preview."));
+    renderDownloads(left, right, review);
     return;
   }
   if (review?.state === "preview") {
     left.append(node("h2", "Exact résumé preview"));
+    left.append(node("p", "Review these copies. Use the final downloads after approval.", "muted"));
     const paths = node("div", undefined, "actions");
     const pdf = filePath("preview", review.id, "pdf");
     paths.append(link("Open PDF preview", pdf), link("Open Word preview", filePath("preview", review.id, "docx")));
@@ -698,22 +946,42 @@ function renderReview() {
     preview.title = "Exact PDF preview";
     preview.src = pdf;
     left.append(paths, preview);
-    right.append(node("h2", "Before downloading"),
-                 node("p", "Pages in the PDF: " + review.pdf_pages + ". Open the Word file and check how many pages it has."));
+    right.append(node("h2", "Check the Word page count"),
+      node("p", "The PDF has " + review.pdf_pages + (review.pdf_pages === 1 ? " page." : " pages.")),
+      node("p", "Open the Word preview in Microsoft Word. Find the total at the bottom of the window. If it says “Page 1 of 2,” choose 2 pages below."));
     reviewList("Job requirements you left out", review.required_gaps, right);
     reviewList("Nice-to-haves you left out", review.preferred_gaps, right);
     const form = node("form");
     const [gapLabel, gap] = toggleGroup("I understand my résumé leaves out the listed job requirements.");
     if (review.required_gaps.length) { gap.required = true; form.append(gapLabel); }
-    const pages = newSelect([["", "Choose an observed page count"], ["1", "1 page"], ["2", "2 pages"]], "", true);
+    const pages = newSelect([["", "Choose the total shown in Word"], ["1", "1 page"], ["2", "2 pages"],
+      ["3", "3 or more pages"]], "", true);
     form.append(label("Pages shown in Word", pages));
     const [layoutLabel, layout] = toggleGroup("I checked the words, links, and layout in this preview.");
     layout.required = true;
     const submit = node("button", "Approve and make download files", "primary");
     submit.type = "submit";
-    form.append(layoutLabel, submit);
+    const over = node("p", "Word shows more pages than your limit. Shorten the résumé and check a fresh preview.", "notice warning");
+    over.setAttribute("role", "status");
+    const trim = node("button", "Shorten résumé", "primary");
+    trim.type = "submit";
+    form.append(over, layoutLabel, submit, trim);
+    const needsTrim = () => Number(pages.value) > draft.page_limit;
+    const syncWordCount = () => {
+      const tooLong = needsTrim();
+      over.hidden = trim.hidden = !tooLong;
+      layoutLabel.hidden = submit.hidden = tooLong;
+      layout.required = !tooLong;
+      gap.required = Boolean(review.required_gaps.length) && !tooLong;
+    };
+    pages.addEventListener("change", syncWordCount);
+    syncWordCount();
     form.addEventListener("submit", event => {
       event.preventDefault();
+      if (needsTrim()) {
+        updateWordFit(review, Number(pages.value));
+        return;
+      }
       perform(() => request("/api/release", {
         version: state.version, preview_sha256: review.preview_sha256, approved_layout: layout.checked,
         acknowledged_gaps: gap.checked, word_pages: Number(pages.value),
@@ -724,8 +992,8 @@ function renderReview() {
   }
 
   renderWorkingResume(left, draft);
-  if (review?.state === "too_long") {
-    renderPageFit(right, draft, review);
+  if (review?.state === "too_long" || review?.state === "word_too_long") {
+    renderPageFit(right, draft, job, review);
     return;
   }
   right.append(node("h2", "Before making a preview"));
@@ -783,6 +1051,23 @@ for (const control of document.querySelectorAll("[data-page]")) {
   control.addEventListener("click", () => navigate(control.dataset.page));
 }
 byId("open-review").addEventListener("click", () => navigate("review"));
+byId("open-alignment").addEventListener("click", () => {
+  navigate("review");
+  byId("alignment-box").open = true;
+  byId("alignment-summary").focus();
+});
+styleForm.addEventListener("submit", event => {
+  event.preventDefault();
+  const values = Object.fromEntries(new FormData(styleForm));
+  const style = { font: values.font };
+  for (const key of ["heading_color", "body_color"]) {
+    style[key] = values[key] === defaultStyle[key] ? null : values[key].toUpperCase();
+  }
+  save(draft => { draft.style = style; }, "Appearance saved. Make a new preview to check the PDF and Word files.");
+});
+byId("style-default").addEventListener("click", () => {
+  save(draft => { draft.style = { font: defaultStyle.font }; }, "Default appearance restored.");
+});
 function layoutPreset(order) {
   saveLayout(layoutOrder(state.draft).includes("projects") ? [...order, "projects"] : order);
 }
@@ -889,8 +1174,18 @@ proposalForm.addEventListener("submit", async event => {
     list.replaceChildren();
     for (const [index, row] of report.rows.entries()) {
       const entry = node("section", undefined, "fact-row");
-      entry.append(node("h3", row.title), node("p", row.details), node("p", row.source_label, "caption"),
-                   node("blockquote", row.source_quote));
+      entry.append(node("h3", row.title), node("p", row.details));
+      if (row.quote_origin === "assistant") {
+        entry.append(node("p", "Supplied by the assistant. Check your original notes.", "notice warning"),
+                     node("p", row.source_label, "caption"));
+      } else {
+        entry.append(node("p", row.quote_origin === "posting" ? "Quoted from the job posting"
+          : "Could not confirm one exact match in the job posting.", "caption"));
+      }
+      entry.append(node("blockquote", row.source_quote));
+      if (row.adds_gate) {
+        entry.append(node("p", "Adds a must-meet question for you to answer in Review & export.", "notice warning"));
+      }
       if (row.error) entry.append(node("p", row.error, "notice warning"));
       else {
         const [wrapper, input] = toggleGroup("Add suggestion " + (index + 1));
@@ -901,7 +1196,7 @@ proposalForm.addEventListener("submit", async event => {
       list.append(entry);
     }
     byId("proposal-review").hidden = false;
-    showFeedback("Review each change and its quoted source below.");
+    showFeedback("Check the source for each suggestion you want to add.");
   } catch (error) {
     showFeedback(error instanceof SyntaxError ? "The suggestions file is not valid JSON." : error.message, true);
   } finally {

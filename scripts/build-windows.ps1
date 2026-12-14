@@ -1,12 +1,13 @@
 param(
-    [string] $Python = ".\.venv\Scripts\python.exe"
+    [string] $Python = ".\.venv\Scripts\python.exe",
+    [string] $DistPath = "dist"
 )
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location -LiteralPath $root
 try {
-    $dist = Join-Path $root "dist"
+    $dist = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($DistPath)
     $work = Join-Path $root "build\windows-app"
     New-Item -ItemType Directory -Path $dist, $work -Force | Out-Null
     $options = @(

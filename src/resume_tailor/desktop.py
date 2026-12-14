@@ -18,7 +18,7 @@ from .contracts import Contract, Line, canonical_json_bytes
 from .operator_review import _local_review_lock, _save
 from .practice import practice_draft
 from .proposals import Proposal, accept_proposal, describe_proposal
-from .workspace import Draft, HistoryImport, ReleaseConfirmation, ReviewConfirmation, Workspace
+from .workspace import Draft, HistoryImport, ReleaseConfirmation, ReviewConfirmation, WordFitUpdate, Workspace
 
 
 class SaveRequest(Contract):
@@ -86,9 +86,10 @@ class LocalHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "SAMEORIGIN" if disposition == "inline" else "DENY")
+        inline = bool(disposition and disposition.startswith("inline;"))
+        self.send_header("X-Frame-Options", "SAMEORIGIN" if inline else "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
-        frame_ancestors = "'self'" if disposition == "inline" else "'none'"
+        frame_ancestors = "'self'" if inline else "'none'"
         self.send_header("Content-Security-Policy",
                          f"default-src 'self'; object-src 'none'; frame-ancestors {frame_ancestors}; "
                          "base-uri 'none'; form-action 'none'")
@@ -148,11 +149,11 @@ class LocalHandler(BaseHTTPRequestHandler):
             elif path.startswith("/files/"):
                 _, _, stage, identifier, format_ = path.split("/")
                 with self.server.operation:
-                    payload = self.workspace(practice).file(stage, identifier, format_)
-                name = "practice-resume" if practice else "resume"
-                disposition = "inline" if stage == "preview" and format_ == "pdf" else (
-                    f'attachment; filename="{name}{("-preview" if stage == "preview" else "")}.{format_}"'
-                )
+                    workspace = self.workspace(practice)
+                    payload = workspace.file(stage, identifier, format_)
+                    name = workspace.attachment_name(stage, format_)
+                mode = "inline" if stage == "preview" and format_ == "pdf" else "attachment"
+                disposition = f'{mode}; filename="{name}"'
                 self.send(HTTPStatus.OK, payload, MIME[format_], disposition=disposition)
             else:
                 self.json(HTTPStatus.NOT_FOUND, {"error": "That page was not found."})
@@ -168,6 +169,7 @@ class LocalHandler(BaseHTTPRequestHandler):
         models = {
             "/api/draft": SaveRequest, "/api/history/import": ImportRequest,
             "/api/preview": ReviewConfirmation, "/api/release": ReleaseConfirmation,
+            "/api/word-fit": WordFitUpdate,
             "/api/new-application": NewApplicationRequest, "/api/proposal/check": ProposalRequest,
             "/api/proposal/accept": AcceptProposalRequest,
         }
@@ -188,6 +190,8 @@ class LocalHandler(BaseHTTPRequestHandler):
                     result = workspace.import_history(request.version, request.profile)
                 elif path == "/api/preview":
                     result = workspace.make_preview(request)
+                elif path == "/api/word-fit":
+                    result = workspace.update_word_fit(request)
                 elif path == "/api/new-application":
                     result = workspace.start_application(request.version, request.keep_selection)
                 elif path == "/api/proposal/check":

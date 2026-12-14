@@ -27,6 +27,7 @@ from .render import (
     DEFAULT_SECTION_ORDER, TEMPLATE_VERSION, canonical_lines, presentation_rows,
     verify_docx, verify_pdf, write_docx, write_pdf,
 )
+from .resume_style import DEFAULT_RESUME_STYLE, ResumeStyle, font_paths
 
 POLICY_VERSION = "private_sector_general@0.2"
 EMPLOYMENT_ORDER = "current_then_end_date"
@@ -457,7 +458,7 @@ def document_versions(formats: tuple[str, ...]) -> dict[str, str]:
 
 
 def default_font() -> Path:
-    return Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / "arial.ttf"
+    return font_paths("Arial")[0]
 
 
 def default_bold_font() -> Path | None:
@@ -477,7 +478,7 @@ def pdf_font_path(font: Path | None) -> Path:
 def preview(
     build: Path, accepted_gaps: list[str], font: Path | None, eligibility_path: Path | None = None,
     *, included_evidence_ids: tuple[str, ...] = (), selected_credential_ids: tuple[str, ...] | None = None,
-    section_order: tuple[str, ...] = DEFAULT_SECTION_ORDER,
+    section_order: tuple[str, ...] = DEFAULT_SECTION_ORDER, style: ResumeStyle = DEFAULT_RESUME_STYLE,
 ) -> str:
     require_supported_route(build)
     profile, coverage = reviewed(build)
@@ -515,27 +516,33 @@ def preview(
         filenames = PREVIEW_FILES.copy()
         checks = {"claim_fidelity": "verbatim approved evidence", "docx_layout": "not requested"}
         if "pdf" in request.formats:
-            font_path = pdf_font_path(font)
+            if font is None and style.font != "Arial":
+                font_path, bold_path = font_paths(style.font)
+                if not font_path.is_file():
+                    raise ValueError(f"{style.font} is unavailable. Choose an installed font under résumé layout.")
+                bold_path = bold_path if bold_path.is_file() else None
+            else:
+                font_path = pdf_font_path(font)
+                bold_path = default_bold_font() if font is None else None
             font_bytes = font_path.read_bytes()
             font_sha = digest(font_bytes)
             local_font = stage / "render-font.ttf"
             local_font.write_bytes(font_bytes)
-            bold_path = default_bold_font() if font is None else None
             local_bold = None
             if bold_path:
                 bold_bytes = bold_path.read_bytes()
                 bold_font_sha = digest(bold_bytes)
                 local_bold = stage / "render-font-bold.ttf"
                 local_bold.write_bytes(bold_bytes)
-            write_pdf(rows, stage / "resume.pdf", local_font, bold_font=local_bold)
+            write_pdf(rows, stage / "resume.pdf", local_font, bold_font=local_bold, style=style)
             local_font.unlink()
             if local_bold:
                 local_bold.unlink()
             checks["pdf_pages"] = verify_pdf(rows, stage / "resume.pdf", request.page_limit)
             filenames.append("resume.pdf")
         if "docx" in request.formats:
-            write_docx(rows, stage / "resume.docx")
-            verify_docx(rows, stage / "resume.docx")
+            write_docx(rows, stage / "resume.docx", style=style)
+            verify_docx(rows, stage / "resume.docx", style=style)
             checks["docx_layout"] = "requires manual pagination and visual review"
             filenames.append("resume.docx")
         checks["text_order"] = "passed"
@@ -568,6 +575,8 @@ def preview(
             metadata["selected_credential_ids"] = selected_credential_ids
         if section_order != DEFAULT_SECTION_ORDER:
             metadata["section_order"] = section_order
+        if style != DEFAULT_RESUME_STYLE:
+            metadata["style"] = style.model_dump(mode="json")
         write_json(stage / "preview-manifest.json", metadata)
         write_json(stage / "render-receipt.json", {"preview_sha256": digest(encoded(metadata))})
     return digest(encoded(metadata))
@@ -660,6 +669,7 @@ def release(
         verify_application_content(
             stage, canonical_content, request.page_limit, artifact_hashes,
             section_order=tuple(metadata.get("section_order", DEFAULT_SECTION_ORDER)),
+            style=ResumeStyle.model_validate(metadata.get("style", {})),
         )
         write_json(stage / "build-manifest.json", {
             **metadata,
@@ -684,7 +694,8 @@ def verify_render_receipt(draft: Path, metadata: dict) -> None:
 
 
 def verify_application_content(output: Path, content: ResumeContent, page_limit: int, names, *,
-                               section_order: tuple[str, ...] = DEFAULT_SECTION_ORDER) -> None:
+                               section_order: tuple[str, ...] = DEFAULT_SECTION_ORDER,
+                               style: ResumeStyle = DEFAULT_RESUME_STYLE) -> None:
     from .render import PRIVATE_LABEL
 
     rows = presentation_rows(content, section_order=section_order)
@@ -693,7 +704,7 @@ def verify_application_content(output: Path, content: ResumeContent, page_limit:
     if EXPORT_NAMES["pdf"] in names:
         verify_pdf(rows, output / EXPORT_NAMES["pdf"], page_limit, clean=True)
     if EXPORT_NAMES["docx"] in names:
-        verify_docx(rows, output / EXPORT_NAMES["docx"], clean=True)
+        verify_docx(rows, output / EXPORT_NAMES["docx"], clean=True, style=style)
     if EXPORT_NAMES["txt"] in names:
         expected = "\n".join(canonical_lines(content, section_order=section_order)) + "\n"
         if (output / EXPORT_NAMES["txt"]).read_bytes() != expected.encode():
@@ -820,7 +831,8 @@ def verify_release(build: Path) -> dict:
         try:
             if EXPORT_NAMES["docx"] in artifacts and manifest["docx_pages_attested"] > request.page_limit:
                 raise ValueError("Word page-count attestation exceeds the requested limit")
-            verify_application_content(output, content, request.page_limit, artifacts, section_order=section_order)
+            verify_application_content(output, content, request.page_limit, artifacts, section_order=section_order,
+                                       style=ResumeStyle.model_validate(manifest.get("style", {})))
         except (OSError, ValueError):
             result["artifact_integrity"] = "failed"
     if request.registry_file:

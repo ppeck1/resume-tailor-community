@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from resume_tailor.desktop import LocalServer
 from resume_tailor.pipeline import default_font, digest, encoded
-from resume_tailor.workspace import Draft, HistoryImport, ReleaseConfirmation, ReviewConfirmation, Workspace
+from resume_tailor.workspace import Draft, HistoryImport, Posting, ReleaseConfirmation, ReviewConfirmation, WordFitUpdate, Workspace, download_name
 
 
 POSTING = """Fictional Orchid Cooperative is seeking an operations coordinator for its supply team.
@@ -71,11 +71,24 @@ def test_browser_workspace_exact_preview_and_export(tmp_path):
     decision = ReleaseConfirmation(
         version=version, preview_sha256=preview_state["preview_sha256"], approved_layout=True, word_pages=1,
     )
+    word_fit = WordFitUpdate(version=version, preview_sha256=preview_state["preview_sha256"], pages=2)
+    with pytest.raises(ValueError, match="preview changed"):
+        restarted.update_word_fit(word_fit.model_copy(update={"preview_sha256": "other"}))
+    over = restarted.update_word_fit(word_fit)["review"]
+    assert over["state"] == "word_too_long" and over["word_pages"] == 2
+    restarted = Workspace(tmp_path)
+    assert restarted.state()["review"] == over and restarted.draft().version == version
+    assert restarted.file("preview", identifier, "pdf") == preview_pdf
+    with pytest.raises(ValueError, match="Word preview is over"):
+        restarted.publish(decision.model_copy(update={"acknowledged_gaps": True}))
+    assert restarted.update_word_fit(word_fit.model_copy(update={"pages": None}))["review"] == preview_state
     with pytest.raises(ValueError, match="required gaps"):
         restarted.publish(decision)
     with pytest.raises(ValueError, match="preview changed"):
         restarted.publish(decision.model_copy(update={"preview_sha256": "wrong"}))
-    assert restarted.publish(decision.model_copy(update={"acknowledged_gaps": True}))["review"]["state"] == "released"
+    released = restarted.publish(decision.model_copy(update={"acknowledged_gaps": True}))["review"]
+    assert released["state"] == "released"
+    assert released["pdf_name"] == "Orchid-Cooperative-Operations-Coordinator-Resume.pdf"
     assert restarted.file("release", identifier, "pdf") == preview_pdf
     assert restarted.file("release", identifier, "docx").startswith(b"PK")
 
@@ -85,6 +98,14 @@ def test_browser_workspace_exact_preview_and_export(tmp_path):
         restarted.publish(decision)
     with pytest.raises(FileNotFoundError):
         restarted.file("release", identifier, "pdf")
+
+
+def test_download_names_distinguish_review_copies_and_practice():
+    posting = Posting(employer="Orquídea Health", title="RN / Clinical Review")
+    assert download_name(posting, "release", "pdf", practice=False) == "Orquidea-Health-RN-Clinical-Review-Resume.pdf"
+    assert download_name(posting, "preview", "docx", practice=False) == "Orquidea-Health-RN-Clinical-Review-Resume-Preview.docx"
+    assert download_name(posting, "release", "pdf", practice=True) == "practice-resume.pdf"
+    assert download_name(Posting(employer="??", title="..."), "release", "pdf", practice=False) == "Application-Resume.pdf"
 
 
 def test_eligibility_block_and_posting_edits(tmp_path):
@@ -148,7 +169,7 @@ def test_layout_order_survives_release_and_layout_changes_need_a_new_preview(tmp
     sample(workspace)
     original = workspace.draft()
     assert original.version == digest(encoded(original.model_dump(
-        mode="json", exclude={"section_order", "projects", "portfolio", "application_id"},
+        mode="json", exclude={"section_order", "projects", "portfolio", "application_id", "style"},
     )))
     backup = workspace.history_backup()
     assert [role.title for role in backup.roles] == ["Inventory Assistant"]
@@ -344,24 +365,104 @@ def test_assistant_proposals_require_review_and_cannot_answer_a_gate(tmp_path):
     draft = workspace.draft()
     proposal = Proposal.model_validate({"schema_version": 1, "suggestions": [
         {"type": "bullet", "subject_title": "Inventory Assistant", "organization": "Fictional Company",
-         "bullet": {"action": "Checked receiving records"}, "source_label": "Practice notebook",
+         "bullet": {"action": "Checked receiving records"}, "source_label": "Current job posting",
          "source_quote": "I checked receiving records each week."},
         {"type": "match", "quote": "Available to work onsite three days per week.",
          "saved_bullet": "Prepared weekly reports using Excel."},
         {"type": "requirement", "quote": "A made-up phrase", "kind": "preferred"},
+        {"type": "requirement", "kind": "hard_gate",
+         "quote": "Fictional Orchid Cooperative is seeking an operations coordinator for its supply team."},
     ]})
     report = describe_proposal(draft, proposal)
     assert not report["rows"][0]["error"]
-    assert report["rows"][0]["source_label"] == "Practice notebook"
+    assert report["rows"][0]["source_label"] == "Current job posting"
+    assert report["rows"][0]["quote_origin"] == "assistant"
+    assert report["rows"][1]["quote_origin"] == "posting"
+    assert not report["rows"][1]["adds_gate"]
+    assert report["rows"][2]["quote_origin"] == "unconfirmed_posting"
     assert "yourself" in report["rows"][1]["error"]
     assert "exact quote" in report["rows"][2]["error"]
+    assert report["rows"][3]["adds_gate"] and report["rows"][3]["quote_origin"] == "posting"
     assert workspace.draft() == draft
     with pytest.raises(ValueError, match="workspace changed"):
         accept_proposal(draft.model_copy(update={"name": "Changed Example"}), proposal, report["version"], (0,))
     with pytest.raises(ValueError, match="Suggestion 2"):
         accept_proposal(draft, proposal, report["version"], (0, 1))
-    updated = accept_proposal(draft, proposal, report["version"], (0,))
+    updated = accept_proposal(draft, proposal, report["version"], (0, 3))
     assert updated.facts[-1].claim() == "Checked receiving records."
     assert updated.facts[-1].id not in updated.selected
     assert updated.gates == draft.gates and updated.links == draft.links
+    assert updated.manual_terms[-1].kind == "hard_gate"
+    assert updated.manual_terms[-1].id not in updated.gates
     assert not workspace.save(draft.version, updated)["review"]
+
+
+def test_alignment_recalculates_only_for_selected_links_and_leaves_gates_separate(tmp_path):
+    workspace = Workspace(tmp_path)
+    original = sample(workspace)
+    draft = workspace.draft()
+    assert original["job"]["alignment"]["score"] == 50
+    assert original["job"]["alignment"]["gates"][0]["outcome"] == "met"
+    deselected = draft.model_copy(update={"selected": (), "gates": {}})
+    current = workspace.save(draft.version, deselected)
+    alignment = current["job"]["alignment"]
+    assert alignment["score"] == 0
+    assert alignment["rows"][0]["linked"] == "reports"
+    assert not alignment["rows"][0]["included"]
+    assert alignment["gates"][0]["outcome"] is None
+    unlinked = deselected.model_copy(update={"links": {}})
+    current = workspace.save(deselected.version, unlinked)
+    assert current["job"]["alignment"]["rows"][0]["cues"] == [{"id": "reports", "tool": "Excel"}]
+    assert current["job"]["alignment"]["score"] == 0
+    linked = draft.model_copy(update={"gates": {}})
+    current = workspace.save(unlinked.version, linked)
+    assert current["job"]["alignment"]["score"] == 50
+    assert current["job"]["alignment"]["gates"][0]["outcome"] is None
+    assert current["review"] is None
+
+
+@pytest.mark.skipif(
+    not default_font().is_file() or not all(find_spec(name) for name in ("docx", "pypdf", "reportlab")),
+    reason="document export dependencies or Windows Arial unavailable",
+)
+def test_custom_style_is_bound_to_the_reviewed_pdf_and_word(tmp_path):
+    from io import BytesIO
+
+    from docx import Document
+    from pypdf import PdfReader
+
+    from resume_tailor.resume_style import ResumeStyle, installed_fonts
+
+    if "Georgia" not in installed_fonts():
+        pytest.skip("Windows Georgia font unavailable")
+    workspace = Workspace(tmp_path)
+    sample(workspace)
+    draft = workspace.draft()
+    review = ReviewConfirmation(version=draft.version, reviewed_job=True, reviewed_evidence=True, reviewed_eligibility=True)
+    original = workspace.make_preview(review)["review"]
+    before = ReleaseConfirmation(version=draft.version, preview_sha256=original["preview_sha256"], approved_layout=True,
+                                 acknowledged_gaps=True, word_pages=1)
+    with pytest.raises(ValidationError, match="darker"):
+        ResumeStyle(heading_color="#FFFFFF")
+    style = ResumeStyle(font="Georgia", heading_color="#6a2156", body_color="#203246")
+    updated = draft.model_copy(update={"style": style})
+    saved = workspace.save(draft.version, updated)
+    assert saved["review"] is None and saved["version"] != draft.version
+    with pytest.raises(ValueError, match="workspace changed"):
+        workspace.publish(before)
+    new = workspace.make_preview(review.model_copy(update={"version": updated.version}))["review"]
+    assert new["preview_sha256"] != original["preview_sha256"]
+    decision = before.model_copy(update={"version": updated.version, "preview_sha256": new["preview_sha256"]})
+    assert workspace.publish(decision)["review"]["state"] == "released"
+    identifier = new["id"]
+    doc = Document(BytesIO(workspace.file("release", identifier, "docx")))
+    assert doc.styles["Heading 1"].font.name == "Georgia"
+    assert str(doc.styles["Heading 1"].font.color.rgb) == "6A2156"
+    assert str(doc.styles["Resume Claim"].font.color.rgb) == "203246"
+    pdf = PdfReader(BytesIO(workspace.file("release", identifier, "pdf")))
+    page = pdf.pages[0]
+    fonts = [str(font.get_object()["/BaseFont"]) for font in page["/Resources"]["/Font"].values()]
+    assert any("Georgia" in name for name in fonts)
+    colors = {tuple(round(float(number), 3) for number in operands)
+              for operands, action in page.get_contents().operations if action == b"rg"}
+    assert {(0.416, 0.129, 0.337), (0.125, 0.196, 0.275)} <= colors

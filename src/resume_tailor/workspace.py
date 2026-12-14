@@ -1,6 +1,8 @@
 """Private workspace and human review actions for the browser interface."""
 
 import json
+import re
+import unicodedata
 from collections import defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -9,6 +11,7 @@ from uuid import uuid4
 
 from pydantic import Field, StringConstraints, model_validator
 
+from .alignment import job_alignment
 from .contracts import (
     Candidate, Contract, Credential, EligibilityDisposition, EligibilityReview, Evidence, FinalCoverage,
     Id, Identity, IntakeReview, JobProfile, Kind, Line, Request, Requirement, Role, Source, WorkSample,
@@ -22,6 +25,7 @@ from .pipeline import (
 )
 from .qualification import education_alternatives, federal_reasons
 from .render import DEFAULT_SECTION_ORDER, PageLimitExceeded, validate_section_order
+from .resume_style import DEFAULT_RESUME_STYLE, ResumeStyle, installed_fonts
 from .review_draft import ReviewSelection
 
 LocalText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=400)]
@@ -160,6 +164,7 @@ class Draft(Contract):
     gates: dict[Id, GateAnswer] = Field(default_factory=dict, max_length=120)
     page_limit: Literal[1, 2] = 1
     section_order: tuple[str, ...] = DEFAULT_SECTION_ORDER
+    style: ResumeStyle = DEFAULT_RESUME_STYLE
 
     @property
     def version(self) -> str:
@@ -168,6 +173,8 @@ class Draft(Contract):
         omit = {key for key in ("projects", "portfolio", "application_id") if not getattr(self, key)}
         if self.section_order == DEFAULT_SECTION_ORDER:
             omit.add("section_order")
+        if self.style == DEFAULT_RESUME_STYLE:
+            omit.add("style")
         return digest(encoded(self.model_dump(mode="json", exclude=omit)))
 
     @model_validator(mode="after")
@@ -207,6 +214,26 @@ class ReleaseConfirmation(Contract):
     approved_layout: Literal[True]
     acknowledged_gaps: bool = False
     word_pages: Literal[1, 2]
+
+
+class WordFitUpdate(Contract):
+    version: Line
+    preview_sha256: Line
+    pages: Literal[2, 3] | None
+
+
+def download_name(posting: Posting, stage: str, format_: str, *, practice: bool) -> str:
+    def slug(text: str) -> str:
+        ascii_text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+        return re.sub(r"[^A-Za-z0-9]+", "-", ascii_text).strip("-")[:36].rstrip("-")
+
+    if practice:
+        stem = "practice-resume"
+    else:
+        parts = [part for part in (slug(posting.employer), slug(posting.title)) if part]
+        stem = "-".join((*parts, "Resume")) if parts else "Application-Resume"
+    suffix = "-Preview" if stage == "preview" else ""
+    return f"{stem}{suffix}.{format_}"
 
 
 def merge_history(draft: Draft, incoming: HistoryImport) -> Draft:
@@ -317,6 +344,7 @@ def job_view(draft: Draft) -> dict:
         terms.append(row)
     return {
         "terms": terms,
+        "alignment": job_alignment(draft, profile),
         "unresolved": [row for row in source_rows if row["status"] == "unresolved"],
         "federal": federal_reasons(draft.posting.normalized(), "private_sector_general"),
     }
@@ -471,7 +499,11 @@ class Workspace:
             "fact_text": {fact.id: fact.claim() for fact in draft.facts},
             "storage_folder": str(self.root),
             "practice": self.practice,
+            "font_choices": installed_fonts(),
         }
+
+    def attachment_name(self, stage: str, format_: str) -> str:
+        return download_name(self.draft().posting, stage, format_, practice=self.practice)
 
     def review_state(self, draft: Draft) -> dict | None:
         try:
@@ -480,7 +512,8 @@ class Workspace:
                 return None
             if (run.target / "release").is_dir():
                 status = verified_status(run.target)["state"]
-                return {"id": run.build.name, "state": status}
+                return {"id": run.build.name, "state": status,
+                        "pdf_name": download_name(draft.posting, "release", "pdf", practice=self.practice)}
             folder = run.target / "preview"
             if not folder.is_dir():
                 fit = run.folder / "page-fit.json"
@@ -488,15 +521,23 @@ class Workspace:
                     return {"state": "too_long", **json.loads(fit.read_bytes())}
                 return None
             manifest = run.check_preview(run.stamp(run.eligible_candidate()))
+            preview_sha = digest(encoded(manifest))
             final = load(FinalCoverage, folder / "final-coverage.json")
             labels = {item.id: item.quote for item in run.profile.requirements}
-            return {
+            result = {
                 "id": run.build.name, "state": "preview",
-                "preview_sha256": digest(encoded(manifest)),
+                "preview_sha256": preview_sha,
                 "required_gaps": [labels[key] for key in sorted(set(final.required_gaps + final.required_omissions))],
                 "preferred_gaps": [labels[key] for key in final.preferred_omissions],
                 "pdf_pages": json.loads((folder / "validation-report.json").read_bytes())["pdf_pages"],
             }
+            word_fit = run.folder / "word-fit.json"
+            if word_fit.is_file():
+                observation = json.loads(word_fit.read_bytes())
+                pages = observation["pages"]
+                if observation["preview_sha256"] == preview_sha and pages in {2, 3} and pages > draft.page_limit:
+                    result.update(state="word_too_long", word_pages=pages, page_limit=draft.page_limit)
+            return result
         except (KeyError, ValueError, OSError):
             return {"state": "unavailable"}
 
@@ -562,7 +603,8 @@ class Workspace:
                 section_order = (*section_order, "projects")
             try:
                 preview(run.target, [], None, proof, included_evidence_ids=run.selection.evidence_ids,
-                        selected_credential_ids=run.selection.credential_ids, section_order=section_order)
+                        selected_credential_ids=run.selection.credential_ids, section_order=section_order,
+                        style=draft.style)
             except PageLimitExceeded as error:
                 _save(run.folder / "page-fit.json", {"pdf_pages": error.pages, "page_limit": error.limit})
         return self.state()
@@ -573,6 +615,8 @@ class Workspace:
         state = self.review_state(draft)
         if not run or not state:
             raise ValueError("Generate and review the exact preview before exporting.")
+        if state["state"] == "word_too_long":
+            raise ValueError("The Word preview is over the page limit. Shorten the résumé or check Word again.")
         if state["state"] == "released":
             manifest = (run.target / "release" / "build-manifest.json").read_bytes()
             if json.loads(manifest)["approved_preview_sha256"] == decision.preview_sha256:
@@ -586,14 +630,26 @@ class Workspace:
         release(run.target, run.identity.name, decision.preview_sha256, True, decision.word_pages, gaps)
         return self.state()
 
+    def update_word_fit(self, update: WordFitUpdate) -> dict:
+        draft = self.require_version(update.version)
+        run = self.active_run(draft)
+        state = self.review_state(draft)
+        if (not run or not state or state["state"] not in {"preview", "word_too_long"}
+                or state["preview_sha256"] != update.preview_sha256):
+            raise ValueError("The preview changed. Open the current Word preview and check again.")
+        if update.pages is not None and update.pages <= draft.page_limit:
+            raise ValueError("The reported Word page count is within this résumé's limit.")
+        _save(run.folder / "word-fit.json", {"preview_sha256": update.preview_sha256, "pages": update.pages})
+        return self.state()
+
     def file(self, stage: str, identifier: str, format_: str) -> bytes:
         if stage not in {"preview", "release"} or format_ not in FORMATS or not valid_run_id(identifier):
             raise FileNotFoundError
         draft = self.draft()
         run = self.active_run(draft)
         state = self.review_state(draft)
-        expected = "preview" if stage == "preview" else "released"
-        if not run or run.build.name != identifier or not state or state["state"] != expected:
+        expected = {"preview", "word_too_long"} if stage == "preview" else {"released"}
+        if not run or run.build.name != identifier or not state or state["state"] not in expected:
             raise FileNotFoundError
         directory = run.target / "preview" if stage == "preview" else run.target / "release" / "application"
         path = (directory / f"resume.{format_}").resolve(strict=True)

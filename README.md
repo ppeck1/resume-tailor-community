@@ -6,6 +6,7 @@ Try the full practice application in the app before adding your own information.
 
 - [Open the app](#open-the-app)
 - [Try the practice application](#try-the-practice-application)
+- [Check job alignment](#check-job-alignment)
 - [Add projects and a portfolio](#add-projects-and-a-portfolio)
 - [Change the résumé layout](#change-the-résumé-layout)
 - [Where your information goes](#where-your-information-goes)
@@ -48,31 +49,47 @@ Save your name and contact lines, then add roles and what you did. Use a year or
 
 ![Fictional timeline with the current role first, a project with a public link, and its selected bullet](docs/images/career-history.png)
 
+## Check job alignment
+
+Choose **Check alignment** after saving the posting, or open **Job alignment** in **Review & export**. The score shows how many parts of the posting have a linked bullet included in this résumé. Each required item counts twice. Nice-to-haves and duties count once. Must-meet questions appear separately. The score is a way to review your draft. Employers may screen for other things.
+
+Use **Review the next required gap** (or **Review the next suggestion**) near the score. The app can point to a saved bullet that names the same tool, or let you include a bullet you already linked. A suggested match only earns points after you link it and include the bullet. Check that the bullet supports the whole requirement before linking it. Leave out claims you cannot support.
+
+![Fictional alignment score with a SQL bullet suggestion and a separate must-meet question](docs/images/job-alignment.png)
+
 ## Add projects and a portfolio
 
 Use **Career history → Add a project** for work you want to show separately from paid jobs. Enter a title, choose Project or Community work, and add a public HTTPS link if you have one. Save at least one bullet about your work and check **Include in this résumé**. Use **Résumé contact details → Portfolio or GitHub link** for a link next to your contact details. Check that a recipient can open the links before approving. Resume Tailor doesn't fetch the pages.
 
 ## Review the exact draft and download
 
-Answer the must-meet questions and check the job requirements and work history. Select **Make a preview**. Check the PDF and open the Word preview in Word to see how many pages it has. Review any job requirements you left out, then approve that version.
+Answer the must-meet questions and check the job requirements and work history. Select **Make a preview**. Check the PDF, then open the Word preview in Microsoft Word and read the total in the status bar at the bottom. If it says “Page 1 of 2,” choose **2 pages** in Resume Tailor. If Word is over the limit, select **Shorten résumé**, then review a new preview. [Where to find the page count in Word](https://support.microsoft.com/en-us/accessibility/word/use-a-screen-reader-to-explore-and-navigate-word)
 
 ![Fictional PDF preview next to the Word page count and exact-layout confirmation](docs/images/review-preview.png)
 
-After verification, use the **Download PDF** or **Download Word** button.
+When the screen says **PDF ready to upload**, use **Download PDF**. Look for `Employer-Role-Resume.pdf` in your browser's downloads. Files with `-Preview` in the name are the review copies. Use the Word download if the employer asks for a DOCX. The practice application adds `practice-` to the filenames.
 
-![Verified export screen showing the PDF, Word, and text download buttons](docs/images/verified-downloads.png)
+![Final screen showing the named PDF ready to upload, with Word and text downloads in a separate panel](docs/images/verified-downloads.png)
 
 ### If the résumé is too long
 
-The review screen shows how many pages the PDF needs and keeps the selected items visible. Uncheck the bullets or credentials you can leave out, then make a new preview. If the PDF needs exactly two pages, **Use two pages** is available with a one-page limit. Removed selections stay in Career history. The edited version needs its own preview and approval.
+The review screen shows how many pages the PDF needs and keeps the selected items visible. **Consider leaving these out** puts longer, unlinked bullets first. The app marks items linked to required qualifications or used to support a must-meet answer. Uncheck what you can leave out, then make a new preview. If the PDF needs exactly two pages, **Use two pages** is available with a one-page limit. Removed selections stay in Career history. The edited version needs its own preview and approval.
 
 ![Page count with a list of selected bullets you can leave out](docs/images/page-fit.png)
+
+If Word runs over the limit even when the PDF fits, the same trimming controls are available from the Word page check.
+
+![Word page count over the limit, with a choice of bullets to leave out before making a fresh preview](docs/images/word-page-recovery.png)
 
 ## Change the résumé layout
 
 In **Review & export**, open **Change the résumé layout**. Drag Experience, Projects, Education, and Licenses into the order you want, or use **Move up** and **Move down**. The quick choices put Experience or Licenses first. Projects appears when you add your first project.
 
 Your name and contact details stay at the top. The sections flow down the page within fixed margins, and empty sections stay off the résumé. Make a new preview after moving a section. Both the PDF and Word file follow the order you approve.
+
+In the same panel, choose a font and set separate colors for headings and body text. The heading color also applies to links. Save the appearance and review the new PDF and Word preview. A very light color is rejected so the résumé stays readable on white. Word needs the chosen font installed to display it as intended.
+
+![Résumé layout controls with a Georgia font and separate heading and body colors](docs/images/resume-appearance.png)
 
 ![Résumé layout controls with move buttons and the reordered working draft](docs/images/section-layout.png)
 
@@ -90,7 +107,7 @@ Download the [assistant template](src/resume_tailor/web/assistant-template.json)
 
 Ask for the exact saved title and organization, the source name and wording behind each proposed bullet, and exact quotes from the posting. Share only information you want that assistant service to receive. Resume Tailor doesn't call any assistant service.
 
-Paste the returned JSON or choose the file, then select **Review suggestions**. Check the proposal and the quoted source side by side. Add only the rows you've checked. Added bullets in Career history still need your review and selection. A proposed match you accept links and includes an existing bullet. Job eligibility and final approval remain your decisions.
+Paste the returned JSON or choose the file, then select **Review suggestions**. The app labels quotes it found in the posting. For quotes supplied by the assistant, check your original notes before adding the bullet. The app also flags suggestions that add a must-meet question. Added bullets in Career history still need your review and selection. A proposed match you accept links and includes an existing bullet. Job eligibility and final approval remain your decisions.
 
 ![Assistant suggestions screen showing proposed changes, source excerpts, and boxes for choosing what to add](docs/images/assistant-suggestions.png)
 
@@ -240,3 +257,7 @@ The Windows workflow tests the CLI and release review, document exports, rejecti
 ```
 
 The build writes `dist/ResumeTailor.exe` and `dist/THIRD-PARTY-NOTICES.txt`. The executable is built with [PyInstaller](https://pyinstaller.org/en/stable/usage.html).
+
+If another version is running, build into a different folder with `-DistPath outputs/0.6.0`. To exercise the packaged app in an isolated fictional workspace, run `python scripts/smoke-windows-exe.py dist/ResumeTailor.exe`.
+
+See [Changes](CHANGELOG.md) for what is in each version.

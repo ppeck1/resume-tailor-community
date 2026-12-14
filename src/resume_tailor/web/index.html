@@ -37,6 +37,7 @@
         <div><h1 id="job-title">Tailor to a job</h1><p id="job-subtitle">Start with the full job posting.</p></div>
         <div class="actions wrap">
           <a class="secondary" id="open-practice" href="/?practice=1" target="_blank" rel="noopener">Try the practice application</a>
+          <button type="button" class="secondary" id="open-alignment" hidden>Check alignment</button>
           <button type="button" class="secondary" id="open-review">Review résumé</button>
         </div>
       </header>
@@ -174,6 +175,10 @@
         <div><h1 id="review-title">Review &amp; export</h1><p id="review-subtitle"></p></div>
         <label class="inline-field">Page limit<select id="page-limit"><option value="1">1 page</option><option value="2">2 pages</option></select></label>
       </header>
+      <details id="alignment-box" class="panel" hidden>
+        <summary id="alignment-summary">Job alignment</summary>
+        <div id="alignment-content" class="stack"></div>
+      </details>
       <details id="layout-box" class="panel">
         <summary>Change the résumé layout</summary>
         <div class="stack">
@@ -184,6 +189,19 @@
           </div>
           <ol id="section-order" class="section-order" aria-label="Résumé section order"></ol>
         </div>
+        <form id="style-form" hidden>
+          <h2>Font and text colors</h2>
+          <div class="fields appearance">
+            <label>Font<select name="font" aria-label="Font"></select></label>
+            <label>Headings and links<input type="color" name="heading_color" value="#245760"></label>
+            <label>Body text<input type="color" name="body_color" value="#26343e"></label>
+          </div>
+          <p class="hint">Choose dark colors for white paper. Check the PDF and Word preview after saving.</p>
+          <div class="actions wrap">
+            <button type="submit" class="secondary">Save appearance</button>
+            <button type="button" class="quiet" id="style-default">Restore default appearance</button>
+          </div>
+        </form>
       </details>
       <div class="split review-split">
         <section id="resume-view" class="panel resume-view" aria-label="Résumé preview"></section>

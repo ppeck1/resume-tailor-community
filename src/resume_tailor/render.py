@@ -7,6 +7,7 @@ import unicodedata
 from urllib.parse import urlsplit
 
 from .contracts import ResumeContent, WorkSample
+from .resume_style import DEFAULT_RESUME_STYLE, ResumeStyle
 
 TEMPLATE_VERSION = "single_column@0.2"
 MARGIN_PT = 50
@@ -18,6 +19,7 @@ SEPARATOR = "  /  "
 PRIVATE_LABEL = "PRIVATE REVIEW DRAFT"
 CREDENTIAL_HEADINGS = {"licensure": "Licensure", "education": "Education"}
 WORK_HEADINGS = {"project": "Selected Projects", "community": "Community Work"}
+HEADINGS = {"name", "section", "role"}
 DEFAULT_SECTION_ORDER = ("licensure", "education", "experience")
 PROJECT_SECTION_ORDER = (*DEFAULT_SECTION_ORDER, "projects")
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
@@ -185,7 +187,16 @@ def presentation_rows(content: ResumeContent, *, private: bool = False,
     return rows
 
 
-def _docx_link(p, piece: Piece) -> None:
+def text_color(kind: str, style: ResumeStyle) -> str:
+    override = style.heading_color if kind in HEADINGS else style.body_color
+    return override[1:] if override else TYPE[kind].color
+
+
+def link_color(style: ResumeStyle) -> str:
+    return style.heading_color[1:] if style.heading_color else ACCENT
+
+
+def _docx_link(p, piece: Piece, color: str) -> None:
     from docx.opc.constants import RELATIONSHIP_TYPE as RT
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
@@ -200,7 +211,7 @@ def _docx_link(p, piece: Piece) -> None:
     link.set(qn("r:id"), p.part.relate_to(piece.href, RT.HYPERLINK, is_external=True))
     run = node("r")
     props = node("rPr")
-    props.append(node("color", val=ACCENT))
+    props.append(node("color", val=color))
     props.append(node("u", val="single"))
     run.append(props)
     text = node("t")
@@ -210,7 +221,7 @@ def _docx_link(p, piece: Piece) -> None:
     p._p.append(link)
 
 
-def write_docx(rows: list[Row], output: Path) -> None:
+def write_docx(rows: list[Row], output: Path, *, style: ResumeStyle = DEFAULT_RESUME_STYLE) -> None:
     from docx import Document
     from docx.enum.style import WD_STYLE_TYPE
     from docx.oxml import OxmlElement
@@ -225,8 +236,8 @@ def write_docx(rows: list[Row], output: Path) -> None:
     for kind, spec in TYPE.items():
         name = "Heading 1" if kind == "section" else f"Resume {kind.title()}"
         s = doc.styles[name] if kind == "section" else doc.styles.add_style(name, WD_STYLE_TYPE.PARAGRAPH)
-        s.font.name, s.font.size = "Arial", Pt(spec.size)
-        s.font.color.rgb, s.font.bold, s.font.italic = RGBColor.from_string(spec.color), spec.bold, False
+        s.font.name, s.font.size = style.font, Pt(spec.size)
+        s.font.color.rgb, s.font.bold, s.font.italic = RGBColor.from_string(text_color(kind, style)), spec.bold, False
         fonts = s.element.get_or_add_rPr().find(qn("w:rFonts"))
         for key in list(fonts.attrib):
             if "theme" in key.lower():
@@ -254,7 +265,7 @@ def write_docx(rows: list[Row], output: Path) -> None:
             p._p.get_or_add_pPr().append(border)
         for piece in row.parts:
             if piece.href:
-                _docx_link(p, piece)
+                _docx_link(p, piece, link_color(style))
             else:
                 p.add_run(piece.text)
     doc.save(output)
@@ -264,7 +275,7 @@ def normalize(text: str) -> str:
     return " ".join(unicodedata.normalize("NFC", text).split())
 
 
-def verify_docx(rows: list[Row], output: Path, *, clean: bool = False) -> None:
+def verify_docx(rows: list[Row], output: Path, *, clean: bool = False, style: ResumeStyle = DEFAULT_RESUME_STYLE) -> None:
     from docx import Document
     from docx.text.hyperlink import Hyperlink
 
@@ -290,9 +301,15 @@ def verify_docx(rows: list[Row], output: Path, *, clean: bool = False) -> None:
         raise ValueError("DOCX text or reading order differs from the layout")
     if links != expected_links:
         raise ValueError("DOCX links differ from the layout")
+    if style != DEFAULT_RESUME_STYLE:
+        for paragraph, row in zip(doc.paragraphs, rows):
+            font = paragraph.style.font
+            if font.name != style.font or str(font.color.rgb) != text_color(row.kind, style):
+                raise ValueError("DOCX font or text color differs from the reviewed style")
 
 
-def write_pdf(rows: list[Row], output: Path, font_path: Path, *, bold_font: Path | None = None) -> None:
+def write_pdf(rows: list[Row], output: Path, font_path: Path, *, bold_font: Path | None = None,
+              style: ResumeStyle = DEFAULT_RESUME_STYLE) -> None:
     from html import escape
     from reportlab.lib.colors import HexColor
     from reportlab.lib.pagesizes import letter
@@ -301,8 +318,8 @@ def write_pdf(rows: list[Row], output: Path, font_path: Path, *, bold_font: Path
     from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.platypus import BaseDocTemplate, Frame, HRFlowable, PageTemplate, Paragraph
 
-    regular = "ResumeText"
-    strong = "ResumeTextBold" if bold_font else regular
+    regular = "ResumeText" if style.font == "Arial" else "ResumeText" + style.font.replace(" ", "")
+    strong = regular + "Bold" if bold_font else regular
     pdfmetrics.registerFont(TTFont(regular, str(font_path)))
     if bold_font:
         pdfmetrics.registerFont(TTFont(strong, str(bold_font)))
@@ -310,7 +327,7 @@ def write_pdf(rows: list[Row], output: Path, font_path: Path, *, bold_font: Path
     for kind, spec in TYPE.items():
         styles[kind] = ParagraphStyle(
             kind, fontName=strong if spec.bold else regular, fontSize=spec.size,
-            leading=spec.leading, textColor=HexColor("#" + spec.color),
+            leading=spec.leading, textColor=HexColor("#" + text_color(kind, style)),
             spaceBefore=spec.before, spaceAfter=spec.after, keepWithNext=spec.keep_next,
             allowWidows=0, allowOrphans=0, splitLongWords=0,
             leftIndent=12 if kind == "claim" else 0,
@@ -324,20 +341,20 @@ def write_pdf(rows: list[Row], output: Path, font_path: Path, *, bold_font: Path
     content_width = width - 2 * MARGIN_PT
     blocks = []
     for index, row in enumerate(rows):
-        style = styles[row.kind]
-        face = pdfmetrics.getFont(style.fontName).face
+        row_style = styles[row.kind]
+        face = pdfmetrics.getFont(row_style.fontName).face
         if any(ord(char) not in face.charWidths for char in row.text):
             raise ValueError("PDF font misses characters used in the layout")
-        if any(pdfmetrics.stringWidth(word, style.fontName, style.fontSize) > content_width - style.leftIndent
+        if any(pdfmetrics.stringWidth(word, row_style.fontName, row_style.fontSize) > content_width - row_style.leftIndent
                for word in row.text.split()):
             raise ValueError("A résumé word or link is too wide for the PDF layout")
         parts = ['•&nbsp;&nbsp;'] if row.kind == "claim" else []
         for piece in row.parts:
             s = escape(piece.text)
             if piece.href:
-                s = f'<link href="{escape(piece.href, quote=True)}" color="#{ACCENT}"><u>{s}</u></link>'
+                s = f'<link href="{escape(piece.href, quote=True)}" color="#{link_color(style)}"><u>{s}</u></link>'
             parts.append(s)
-        blocks.append(Paragraph("".join(parts), style))
+        blocks.append(Paragraph("".join(parts), row_style))
         if row.kind == "contact" and (index + 1 == len(rows) or rows[index + 1].kind != "contact"):
             rule = HRFlowable(width="100%", thickness=0.5, color=HexColor("#AEC4C7"),
                               spaceBefore=4, spaceAfter=0)

@@ -19,6 +19,12 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m pip install -r requirements-lock.txt
-      - run: python -m pip install -e ".[documents,dev]"
+      - run: python -m pip install -e ".[documents,dev,windows-build]"
       - run: python -m pip check
       - run: python -m pytest -q
+      - name: Build and exercise the standalone executable
+        shell: pwsh
+        run: |
+          $python = (Get-Command python).Source
+          ./scripts/build-windows.ps1 -Python $python
+          python ./scripts/smoke-windows-exe.py ./dist/ResumeTailor.exe
