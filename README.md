@@ -20,7 +20,7 @@ Try the full practice application in the app before adding your own information.
 
 ## Open the app
 
-The current Windows download is **0.6.0**. Follow the walkthrough below, run from source, or [build the Windows executable](#build-the-windows-executable).
+The current Windows download is **0.6.1**. Follow the walkthrough below, run from source, or [build the Windows executable](#build-the-windows-executable).
 
 On 64-bit Windows, download **ResumeTailor.exe** and double-click it. The app opens in your browser. Keep the Resume Tailor window open while you work. The executable includes Python and the document tools. [Download ResumeTailor.exe](https://github.com/ppeck1/resume-tailor-community/releases/latest/download/ResumeTailor.exe)
 
